@@ -43,7 +43,7 @@ Data:
 | # | Item | Chapter | Tier | Mode | Target time |
 |---|------|---------|------|------|-------------|
 | 1 | Data pipeline | ch2 | Core | Done | - |
-| 2 | Causal multi-head attention | ch3 | Core | Done: Shaky | 20 min |
+| 2 | Causal multi-head attention | ch3 | Core | Done: Pass (cold rewrite) | 20 min |
 | 3 | GPT-2 124M model | ch4 | Core | Hand-write | 30 min |
 | 4 | Pretraining loop + sampling | ch5 | Core | Both | 45 min |
 | 5 | Load OpenAI GPT-2 weights | ch5 | Core | Bug hunt | 45 min |
@@ -74,7 +74,9 @@ Done when:
 - Attention-weight rows sum to 1.
 - Causality test: in eval mode, change the inputs at positions `>= k`; the outputs at positions `< k` are unchanged (`torch.allclose`).
 
-**Result (2026-12-04): Shaky.** Code: `MHA/mha_manual.py`, checks: `MHA/test_mha.py`.
+**Final result (2026-12-08): Pass**, on the cold rewrite in `MHA/mha_cold.py`: 8/8, at most 18 min, no lookups. You wrote `forward`; Claude wrote the scaffold (imports, the original `__init__`, `main`).
+
+**First attempt (2026-12-04): Shaky.** Code: `MHA/mha_manual.py`, checks: `MHA/test_mha.py`.
 
 - The first submission failed the causality check. It had two concept bugs:
   - It applied the weights transposed (`Aᵀ @ V`), so every position read from the future.
@@ -85,7 +87,7 @@ Done when:
   - Slicing the mask buffer to `[:T, :T]`. Claude wrote that edit.
 - Time: about 40 min against a 20 min target.
 - After the fixes, it passes all 8 checks, and matches PyTorch's SDPA to 6e-8.
-- What happens next is in section 8: Claude teaches ch3, then you do a cold rewrite.
+- What happened next is in section 8: Claude taught ch3, then you did the cold rewrite.
 
 ### Item 3: GPT-2 124M model (ch4, Core, Hand-write, 30 min)
 
@@ -236,11 +238,31 @@ Claude grades each item from your code, the log, your bug lists and the answers.
 - Your bug lists from before you ran anything.
 - `concept_answers.md`.
 
-## 8. Next session: 2026-12-05
+## 8. Chapter 3 plan and progress
+
+### Where you are (2026-12-08)
+
+- [x] Step 1: Claude taught all of ch3, checked against the book's public notebook.
+- [x] Step 2: concept questions 1-4 pass (4 for its attention part only; 1 on the second attempt).
+- [x] Step 3: cold rewrite of item 2 passes 8/8 with no lookups. Item 2 is now a **Pass**.
+  - At most 18 min by message times. Claude wrote the imports, the original `__init__` and `main`; you wrote `forward`.
+  - The first test run was 4/8: Claude's `triu` mask (`True` = blocked) met your `mask == 0`, which is right for `tril`. Not counted as a concept bug, because Claude changed the convention from your first version.
+- [ ] Step 4: skim the book, sections 3.4-3.6. Optional now that item 2 is a Pass.
+- [ ] Step 5: build past the book.
+  - [x] KV cache (2026-12-08): `MHA/mha_kv.py` passes 8/8 in `MHA/test_kv.py`. The first version took the mask rows from the top (`[:T]`) instead of the new tokens' rows; you found it yourself.
+  - [ ] Grouped-query attention. **Do this next.**
+  - [ ] RoPE.
+  - [ ] QK-norm.
+  - [ ] Optional: sliding-window attention.
+- [ ] Step 6: item 3.
+
+Section 9 is safe to read now.
+
+### The plan
 
 You chose to have Claude teach ch3 rather than read it. The teaching covers everything the book treats as crucial, not only the gaps item 2 exposed.
 
-### Step 1: Claude teaches ch3 (about 1 hour)
+### Step 1: Claude teaches ch3 (done 2026-12-07)
 
 First, Claude builds a checklist of concepts from the book's ch3 content (the public `rasbt/LLMs-from-scratch` ch03 notebook, or the book itself if you have it handy). Claude goes through every item on it. Items you already know get a quick check question and nothing more. Expected items:
 
@@ -274,12 +296,23 @@ Claude asks you to predict outcomes before showing them, and gives you small exp
 
 ### Step 2: Closed-book concept questions (about 10 min)
 
-Answer questions 2, 3 and 4 from section 5 in `concept_answers.md`.
+Answer questions 1-4 from section 5 in `concept_answers.md`. Question 1 (BPE) is carried over from ch2, where it was never answered.
+
+First attempt (2026-12-07): questions 2, 3 and 4 pass, and question 1 is a redo. Second attempt (2026-12-08): question 1 passes. Question 4 was graded only on attention dropout; the other places come with ch4.
 
 ### Step 3: Cold rewrite of item 2 (20 min, timed)
 
-- Start from a blank file, with no notes and no AI.
-- Then run `MHA/test_mha.py`. It must pass 8/8.
+- Start from a blank file, `MHA/mha_cold.py`, with no notes, no AI and no looking at `mha_manual.py`. PyTorch docs are fine.
+- The test needs these names:
+  - The class `MultiHeadAttention(d_in, d_out, context_length, dropout, num_heads, qkv_bias=False)`.
+  - Layers called `W_q`, `W_k`, `W_v` and `W_o`.
+  - Softmax called as `F.softmax`.
+- Then run the test. It must pass 8/8:
+
+```bash
+uv run python LLM_from_scratch/MHA/test_mha.py mha_cold
+```
+
 - Log the time and every lookup.
 
 ### Step 4: Skim the book, ch3 sections 3.4-3.6 (20-30 min)
@@ -301,3 +334,35 @@ These are what attention in current open models (for example Qwen3) uses.
 ### Step 6: Item 3, the GPT-2 124M model
 
 Do this the same day, or the next day if step 5 runs long.
+
+## 9. Ch3 notes and feedback (answers inside: read after the rewrite)
+
+### What to watch
+
+These slipped during the teaching and were corrected:
+
+- **Direction of attention:** `A[i, j]` is how much token i attends to token j. Row i is the receiver, column j is the source. Output i is the sum over j of `A[i, j] * V[j]`, which is `A @ V`. Mixing this up is the `Aᵀ @ V` bug.
+- **Where asymmetry comes from:** with `X @ X.T` the scores are symmetric, and only the softmax makes the weights asymmetric. With `Q @ K.T` the scores are already asymmetric.
+- **Variance and standard deviation:** `q · k` sums `d_k` products, so its variance is `d_k` and its typical size is `√d_k`. Dividing by `√d_k` divides the variance by `d_k`, which gives 1.
+- **Overflow and saturation are different problems:**
+  - Overflow: `exp(100)` is `inf` in float32, so a naive softmax gives `nan`. Subtracting the max first fixes it, and `torch.softmax` handles it.
+  - Saturation: large gaps between scores push the weights to nearly one-hot, and the gradient `a(1 - a)` vanishes. The `√d_k` scaling fixes this one.
+
+### What you got right
+
+- Scaling by `√d_out` instead of `√head_dim` makes attention too even (SD of `√(1/12)`, about 0.29, for GPT-2's sizes).
+- Zeroing after the softmax without renormalizing still leaks the future through the denominator, and the causality test catches it.
+- Dropout on the scores doesn't remove a token, because `exp(0) = 1`.
+- `.view(B, H, T, head_dim)` has the right shape but mixes features with time steps. A test with `T = 1` can't see the bug.
+- Going from 1 head to 12 keeps the parameter count of `W_q`. Each head gets 64 features instead of 768.
+
+### Concept question feedback
+
+- **Question 2 (pass):** also say why the variance is `d_k` (the dot product sums `d_k` terms).
+- **Question 3 (pass):** name the damage: rows don't sum to 1, and future tokens leak in through the denominator.
+- **Question 1 (first attempt: redo; second attempt: pass, but also name the vocabulary problem in the last point):**
+  - BPE starts from single bytes and repeatedly merges the most frequent adjacent pair. GPT-2: 256 bytes + 50,000 merges + 1 end-of-text token = 50,257.
+  - There is no UNK token. Unseen words break into smaller known pieces, down to bytes, so any text can be encoded and decoded back exactly. UNK is what word-level tokenizers need.
+  - Pieces come from frequency, not meaning: GPT-2 splits `choco-milk` into `ch`, `oco`, `-`, `mil`, `k`.
+  - GPT-2 doesn't merge across words. `I am` is two tokens, `I` and ` am`.
+  - Word-level gives fewer tokens per text, not more. Its problem is a huge vocabulary that still misses new words.

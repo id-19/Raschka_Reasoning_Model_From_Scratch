@@ -1,11 +1,15 @@
 """Item 2 checks for MultiHeadAttention (AI-written test file).
 
-Run:  uv run python LLM_from_scratch/MHA/test_mha.py
+Run:  uv run python LLM_from_scratch/MHA/test_mha.py            (tests mha_manual.py)
+      uv run python LLM_from_scratch/MHA/test_mha.py mha_cold   (tests mha_cold.py)
 """
+import importlib
+import sys
+
 import torch
 import torch.nn.functional as F
 
-from mha_manual import MultiHeadAttention
+MultiHeadAttention = importlib.import_module(sys.argv[1] if len(sys.argv) > 1 else "mha_manual").MultiHeadAttention
 
 # Attribute names of your projections; the oracle test reuses your weights.
 QKV_NAMES = ("W_q", "W_k", "W_v")
