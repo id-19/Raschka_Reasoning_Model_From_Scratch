@@ -37,7 +37,7 @@ class MultiHeadAttention(nn.Module):
         masked_scores = torch.masked_fill(raw_scores, self.mask[:T, :T] == 0, float('-inf')) # type:ignore
         attn_wts = F.softmax(masked_scores, dim=-1)
         attn_wts = self.dropout(attn_wts)
-        print(attn_wts)
+        # print(attn_wts)
 
         context_vecs = attn_wts @ v
         # reshape and return

@@ -44,7 +44,7 @@ Data:
 |---|------|---------|------|------|-------------|
 | 1 | Data pipeline | ch2 | Core | Done | - |
 | 2 | Causal multi-head attention | ch3 | Core | Done: Pass (cold rewrite) | 20 min |
-| 3 | GPT-2 124M model | ch4 | Core | Hand-write | 30 min |
+| 3 | GPT-2 124M model | ch4 | Core | Done: Shaky (cold attempt) | 30 min |
 | 4 | Pretraining loop + sampling | ch5 | Core | Both | 45 min |
 | 5 | Load OpenAI GPT-2 weights | ch5 | Core | Bug hunt | 45 min |
 | 6 | Classification fine-tuning | ch6 | Secondary | Hand-write | 30 min |
@@ -106,6 +106,22 @@ Done when:
 - Logits have shape `(B, T, 50257)`.
 - The model-level causality test passes.
 - You compute the fp32 size in MB.
+
+**Result (2026-12-10): Shaky.** Code: `GPT2/gpt2_model.py`, checks: `GPT2/test_gpt2.py` (15/15 after fixes).
+
+- Cold attempt, about 02:07 to 03:05: about 58 min against a 30 min target (Pass needs at most 45).
+- AI wrote: imports, the config dict and its `Config` attribute-access wrapper, signatures, spec comments, `__main__`, the test file, and the `mha_cold` import path fix.
+- Lookups:
+  - API: the GELU tanh formula (then used `nn.GELU(approximate="tanh")` instead of writing it out); why `nn.Embedding` threw on token IDs (index range).
+  - Concept: whether GPT-2's position embeddings are learned or fixed sin/cos (learned).
+- Bugs on first submission (11/12 on the first tests; 3 more checks were added after reading the code, 11/15):
+  - LayerNorm used `torch.std` (unbiased, d-1) and added eps to the std instead of inside the sqrt. Detail-level: you knew the stats are computed from the data and scale/shift are learned.
+  - FeedForward applied a second GELU after the down-projection. **Structural and silent:** the branch could never write values below -0.17 to the residual stream; counts and loss looked fine.
+  - No dropout on the branch outputs before the residual adds (you thought the attention-weight dropout covered it).
+  - An extra per-block out-projection, found from the parameter count (the gap was exactly 12 x 768 x 768), not from knowing the structure.
+  - fp32 size: given in chat (params x 4 / 2^20), not in code.
+- All fixed by you; 15/15. Your disagreement with the grade, noted: much of this is GPT-2 recall rather than concept. Agreed for the GELU constant, eps value and pos-emb choice; the extra GELU and the missing branch dropout are the silent-bug kind the test exists for, and item 5's exact weight match depends on all of it.
+- Review done in chat (ch4 graded Shaky): FFN shape and why it ends linear, the three dropout places, pre-LN block layout, learned position table, LayerNorm (biased variance, eps inside the sqrt).
 
 ### Item 4: Pretraining loop + sampling (ch5, Core, Both, 45 min)
 
@@ -250,11 +266,11 @@ Claude grades each item from your code, the log, your bug lists and the answers.
 - [ ] Step 4: skim the book, sections 3.4-3.6. Optional now that item 2 is a Pass.
 - [ ] Step 5: build past the book.
   - [x] KV cache (2026-12-08): `MHA/mha_kv.py` passes 8/8 in `MHA/test_kv.py`. The first version took the mask rows from the top (`[:T]`) instead of the new tokens' rows; you found it yourself.
-  - [ ] Grouped-query attention. **Do this next.**
-  - [ ] RoPE.
-  - [ ] QK-norm.
+  - [x] Grouped-query attention (2026-12-08): `MHA/mha_gqa.py` passes 8/8 in `MHA/test_gqa.py`.
+  - [x] RoPE (2026-12-09): `MHA/mha_rope.py` passes 8/8 in `MHA/test_rope.py`, using neighbouring pairs. The last bug was that `_rot_q_k` built the rotated q and k but never returned them (a rebound local name doesn't change the caller's tensor).
+  - [x] QK-norm (2026-12-10): `MHA/mha_qknorm.py` passes 8/8 in `MHA/test_qknorm.py`. You worked through the concepts (why logits grow, why the gain is multiplicative, why q and k each get a weight once RoPE comes after the norm); the three `nn.RMSNorm` lines were AI-written at your request.
   - [ ] Optional: sliding-window attention.
-- [ ] Step 6: item 3.
+- [x] Step 6: item 3 (2026-12-10): **Shaky**, 15/15 after fixes. Details under item 3. Next: item 4.
 
 Section 9 is safe to read now.
 
@@ -366,3 +382,10 @@ These slipped during the teaching and were corrected:
   - Pieces come from frequency, not meaning: GPT-2 splits `choco-milk` into `ch`, `oco`, `-`, `mil`, `k`.
   - GPT-2 doesn't merge across words. `I am` is two tokens, `I` and ` am`.
   - Word-level gives fewer tokens per text, not more. Its problem is a huge vocabulary that still misses new words.
+- **Ch4 questions (2026-12-10), answered right after Claude covered the material:**
+  - **Question 4 (pass, now in full):** you named the attention weights and both branch outputs. Missing: the dropout on the embeddings (after `tok_emb + pos_emb`). Also say it again: dropout is off at inference (`model.eval()`).
+  - **Question 5 (first attempt: redo; redo the same night: pass).** Redo: post-LN normalizes after the residual add, so the residual path isn't untouched and gradient flow suffers. To sharpen: in pre-LN the gradient reaches early layers through pure additions; in post-LN it has to pass through every LayerNorm on the way down, which can shrink or distort it, hence warmup. First-attempt feedback: the stability reason was wrong. Post-LN also feeds normalized inputs to every sublayer, because each block's output is normalized. Also, post-LN normalizes the *sum* `LN(x + f(x))`, not just the sublayer output.
+    - The real difference: in pre-LN the residual path `x -> x + f(LN(x)) -> ...` is an untouched identity line from the embeddings to the final norm. Gradients reach early layers directly through the additions.
+    - In post-LN every path goes through a LayerNorm after each block, so early layers get gradients through a chain of norms. Gradients near the output are large at init, which is why post-LN needs learning-rate warmup and diverges more easily (Xiong et al., 2020).
+  - **Question 6 (pass):** add the mechanism. The derivative of `x + f(x)` is `1 + f'(x)`, so the gradient always has a direct `1` term that doesn't shrink through depth. The book's demo: without shortcuts, gradient size in the first layers of a 5-layer MLP drops toward zero.
+  - **Question 7 (pass):** add the numbers and why it costs. It saves vocab x emb_dim = 38.6M parameters, about 24% of GPT-2 small. The cost: one matrix has to serve two roles, "what does this token mean" (input) and "which token comes next" (output), which can hurt quality. Original GPT-2 ties them; the book's model doesn't, it only counts 124M as if tied. Large models usually untie; small ones often tie.
