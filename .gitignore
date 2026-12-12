@@ -5,3 +5,6 @@
 __pycache__/
 *.py[cod]
 .venv/
+
+# Model checkpoints (1.8 GB each)
+*.pt

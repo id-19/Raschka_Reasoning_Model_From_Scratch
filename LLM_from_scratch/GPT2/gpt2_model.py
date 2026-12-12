@@ -105,7 +105,7 @@ class TransformerBlock(nn.Module):
         super().__init__()
         self.ln1 = LayerNorm(cfg.emb_dim)
         # Dropout already applied in MHA
-        self.attn = MultiHeadAttention(d_in = cfg.emb_dim, d_out = cfg.emb_dim, context_length = cfg.context_length, dropout = cfg.drop_rate, num_heads = cfg.n_heads)
+        self.attn = MultiHeadAttention(d_in = cfg.emb_dim, d_out = cfg.emb_dim, context_length = cfg.context_length, dropout = cfg.drop_rate, num_heads = cfg.n_heads, qkv_bias = cfg.qkv_bias)
         self.ln2 = LayerNorm(cfg.emb_dim)
         self.FFN = FeedForward(cfg)
         # self.out_proj = nn.Linear(cfg.emb_dim, cfg.emb_dim, bias=False)
@@ -138,7 +138,8 @@ class GPTModel(nn.Module):
 
 
     def forward(self, in_idx):  # (B, T) token ids -> (B, T, vocab_size) logits
-        emb = self.tok_emb(in_idx) + self.pos_emb(torch.arange(0, in_idx.shape[-1]))
+        positions = torch.arange(in_idx.shape[-1], device=in_idx.device)
+        emb = self.tok_emb(in_idx) + self.pos_emb(positions)
         emb = self.dropout(emb)
         x = self.blocks(emb)
         return self.out_head(self.fnorm(x))
