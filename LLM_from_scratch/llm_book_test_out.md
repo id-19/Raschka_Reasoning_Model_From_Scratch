@@ -42,7 +42,7 @@ uv add torch tiktoken numpy matplotlib transformers
 Data:
 
 - Item 4: any short public-domain text (the book uses the short story "The Verdict").
-- Item 6 (waived): the UCI SMS Spam Collection, in `Classify/sms_spam_collection/`.
+- Item 6 (waived): the UCI SMS Spam Collection, removed from the repo (last in commit `7ff90f9`).
 - Item 7: any small Alpaca-style instruction JSON (the book uses about 1.1k examples).
 
 ## 4. Items
@@ -244,7 +244,7 @@ Done when:
 
 - Most of the remaining work was an SMS data loader, which is not what the item tests.
 - Still to know: why classification reads the last token (concept question 9). Reward models put a score head in the same place.
-- The unfinished code is kept as it was in `Classify/`. `load_sms.py` stops mid-line and doesn't run.
+- The unfinished code and the SMS data were in `Classify/`, deleted on 2026-12-12 (last in commit `7ff90f9`).
 - Optional project after item 7: a head that scores options given in the prompt, as some 2026 "decision models" do, instead of fixed classes.
 
 Hand-write:
@@ -277,7 +277,15 @@ Done when:
 **Log.** Code: `Instruct/collate_step1.py`, checks: `Instruct/test_collate.py` (8 checks).
 
 - 2026-12-12 18:28, step 1 (padding, shift, ignored targets, truncation) handed over as a behaviour-only spec, 0/8 to start. AI wrote: imports, signature, spec, `__main__`, the test file. Claude checked the tests against a reference solution (8/8) and seven broken versions (all caught).
-- Step 2 (masking the prompt) is created once step 1 passes. The instruction dataset and training run come after that.
+- 18:34, API lookup: what a LongTensor is (a tensor of 64-bit integers). First question on step 1; start time not stated.
+- 18:35, follow-up (API): why int64 and not a smaller int.
+- 18:43, clarification (spec wording): what `ignore_index` and `allowed_max_length` are for. Explained what each must do, with an example output, not how to write it.
+- 18:52, stuck on truncation; asked whether the training loop could do it by simple indexing. Your own idea, and right: Claude confirmed it and said the same indexing works at the end of `collate`.
+- 18:55, design idea (yours, beyond the spec): split a long example into two instead of truncating. Discussed: standard for pretraining; for instruction data the second piece loses its prompt. Not part of step 1.
+- 19:11, first reported run: 7/8, only `allowed_max_length` fails. You asked what the test checks and why it fails. Explained by Claude on request: a truncated example gets end-of-text as its last target instead of its true next token. The fix was left to you. Detail-level; the shift, padding and ignored targets were right.
+- 19:13, step 1 passes 8/8. You wrote the fix yourself (the last target is the true next token when the example was cut). About 39 min from your first question at 18:34 (start time not stated). No concept lookups; one bug explained by Claude on request.
+- 19:13, step 2 (masking the prompt) created from your step 1 code as `Instruct/collate_step2.py`, 10/14 to start. AI wrote: the signature, unpacking the pairs, and the 6 new checks (tested against a reference and five broken versions).
+- After step 2: the instruction dataset and the training run.
 
 ### Item 8: Training-loop extras (appendix D, Secondary, Bug hunt, 15 min)
 

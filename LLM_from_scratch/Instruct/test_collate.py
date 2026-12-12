@@ -1,9 +1,11 @@
 """Item 7 checks: collate (AI-written test file).
 
 Run from the repo root:  uv run python LLM_from_scratch/Instruct/test_collate.py [module]
+Default is collate_step1 (8 checks). collate_step2 runs those plus the 6 prompt-masking checks.
 """
 import copy
 import importlib
+import inspect
 import sys
 from pathlib import Path
 
@@ -11,7 +13,12 @@ import torch
 import torch.nn.functional as F
 
 name = sys.argv[1] if len(sys.argv) > 1 else "collate_step1"
-collate = importlib.import_module(name).collate
+module = importlib.import_module(name)
+STEP = 2 if hasattr(module, "collate") and "mask_prompt" in inspect.signature(module.collate).parameters else 1
+collate = module.collate
+if STEP == 2:  # the step 1 checks must still pass with mask_prompt=False
+    def collate(batch, **kw):
+        return module.collate([(ids, 1) for ids in batch], mask_prompt=False, **kw)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "GPT2"))
 from gpt2_model import GPT_CONFIG_124M as CFG, GPTModel  # type: ignore  # noqa: E402
@@ -77,17 +84,67 @@ def not_modified():
     return ok, f"caller's batch is now {batch}"
 
 
-def loss_ignores_padding():
-    """The padded batch's loss equals the per-token average over the examples run one at a time."""
+def small_model():
     cfg = type(CFG)({**CFG, "context_length": 16, "emb_dim": 16, "n_heads": 4, "n_layers": 2, "drop_rate": 0.0})
     torch.manual_seed(0)
-    model = GPTModel(cfg).eval()
+    return GPTModel(cfg).eval()
+
+
+def loss_ignores_padding():
+    """The padded batch's loss equals the per-token average over the examples run one at a time."""
+    model = small_model()
     with torch.no_grad():
         x, y = collate(copy.deepcopy(BATCH))
         got = F.cross_entropy(model(x).flatten(0, 1), y.flatten()).item()
         total = sum(F.cross_entropy(model(torch.tensor([ids]))[0], torch.tensor(ids[1:] + [EOT]),
                                     reduction="sum").item() for ids in BATCH)
     want = total / sum(len(ids) for ids in BATCH)
+    return abs(got - want) < 1e-4, f"got {got:.5f}, want {want:.5f}"
+
+
+# ---------------- step 2: prompt masking ----------------
+
+PAIRS = [([0, 1, 2, 3, 4], 2), ([5, 6], 1), ([7, 8, 9], 2)]
+
+
+def mask_inputs():
+    x, _ = module.collate(copy.deepcopy(PAIRS))
+    return same(x, [[0, 1, 2, 3, 4], [5, 6, EOT, EOT, EOT], [7, 8, 9, EOT, EOT]])
+
+
+def mask_targets():
+    _, y = module.collate(copy.deepcopy(PAIRS))
+    return same(y, [[IGN, 2, 3, 4, EOT], [6, EOT, IGN, IGN, IGN], [IGN, 9, EOT, IGN, IGN]])
+
+
+def mask_no_prompt():
+    _, y = module.collate([([1, 2, 3], 0), ([4], 0)])
+    return same(y, [[2, 3, EOT], [EOT, IGN, IGN]])
+
+
+def mask_custom_ignore():
+    _, y = module.collate([([1, 2, 3, 4], 3), ([5, 6], 1)], pad_token_id=99, ignore_index=-1)
+    return same(y, [[-1, -1, 4, 99], [6, 99, -1, -1]])
+
+
+def mask_max_length():
+    x, y = module.collate([([0, 1, 2, 3, 4], 2), ([5, 6, 7, 8], 3)], allowed_max_length=2)
+    ok = x.tolist() == [[0, 1], [5, 6]] and y.tolist() == [[IGN, 2], [IGN, IGN]]
+    return ok, f"got {x.tolist()} and {y.tolist()}, want [[0, 1], [5, 6]] and [[{IGN}, 2], [{IGN}, {IGN}]]"
+
+
+def mask_loss():
+    """The batch's loss equals the average over response and end-of-text predictions, one example at a time."""
+    model = small_model()
+    with torch.no_grad():
+        x, y = module.collate(copy.deepcopy(PAIRS))
+        got = F.cross_entropy(model(x).flatten(0, 1), y.flatten()).item()
+        losses = []
+        for ids, prompt_len in PAIRS:
+            seq = ids + [EOT]
+            logp = F.log_softmax(model(torch.tensor([ids]))[0], dim=-1)
+            losses += [-logp[i - 1, seq[i]].item() for i in range(prompt_len, len(seq))]
+    want = sum(losses) / len(losses)
     return abs(got - want) < 1e-4, f"got {got:.5f}, want {want:.5f}"
 
 
@@ -99,4 +156,12 @@ check("pad_token_id and ignore_index are respected", custom_ids)
 check("allowed_max_length", max_length)
 check("the caller's lists are unchanged", not_modified)
 check("padding does not affect the loss", loss_ignores_padding)
+if STEP == 2:
+    print("-- prompt masking --")
+    check("masked: inputs still contain the prompt", mask_inputs)
+    check("masked: targets match a hand-made batch", mask_targets)
+    check("masked: prompt_len = 0", mask_no_prompt)
+    check("masked: custom ignore_index", mask_custom_ignore)
+    check("masked: allowed_max_length, with one cut inside the prompt", mask_max_length)
+    check("masked: the loss covers the response and end-of-text only", mask_loss)
 print(f"\n{sum(results)}/{len(results)} passed")

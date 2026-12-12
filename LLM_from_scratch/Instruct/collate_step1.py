@@ -28,7 +28,26 @@ import torch
 
 def collate(batch, pad_token_id=50256, ignore_index=-100, allowed_max_length=None, device="cpu"):
     """batch: list of B lists of token ids. Returns (inputs, targets), each (B, T)."""
-    raise NotImplementedError
+    max_len = max([len(i) for i in batch])
+    if allowed_max_length != None:
+        max_len = min(max_len, allowed_max_length)
+    inputs = []
+    targets = []
+    for item in batch:
+        if len(item) < max_len:
+            temp = torch.cat((torch.tensor(item), pad_token_id * torch.ones((max_len - len(item),)))).to(torch.long)
+            inp = temp
+            targ = torch.cat((temp[1:], torch.tensor((1,)).fill_(ignore_index)))
+            targ = targ.masked_fill(targ == pad_token_id, ignore_index)
+            targ[len(item) - 1] = pad_token_id
+        else:
+            # Equal to max len after slice
+            temp = torch.tensor(item[:max_len], dtype=torch.long)
+            inp = temp
+            targ = torch.cat((temp[1:], torch.tensor((1,)).fill_(pad_token_id if len(item) == max_len else item[max_len])))
+        inputs.append(inp)
+        targets.append(targ)
+    return torch.stack(inputs, dim=0).to(device), torch.stack(targets, dim=0).to(device)
 
 
 if __name__ == "__main__":
