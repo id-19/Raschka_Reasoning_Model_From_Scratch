@@ -2,7 +2,7 @@
 
 ## 0. Where you are (2026-12-12)
 
-- **Now: item 7**, instruction fine-tuning (`Instruct/`). It is the last Core item. The collate function is done; next is reviewing `Instruct/training_spec.md` (Claude writes it in the fixed format `spec_format.md`), then writing the loop in `Instruct/train_instruct.py` (see the 23:07 entry in item 7).
+- **Now: item 7**, instruction fine-tuning (`Instruct/`). It is the last Core item. The collate function is done; next is step 1 of the loop, in `Instruct/train_instruct.py` (see the 23:09 entry in item 7).
 - Then: item 8 (training-loop extras), item 9 (LoRA, applied to item 7's model), concept questions 8-12.
 - Items 1-5 are done. Item 6 is waived (reason in its section).
 - Open on item 4: your explanation of the train/val gap (concept question 10).
@@ -299,6 +299,7 @@ Done when:
   - Section 2, first line: "every training step must see a decrease in training loss" is wrong. The loss is noisy from step to step, so a correct loop would fail it. **Concept gap.**
 - 23:00, concept. You dropped the formal written spec as more cumbersome than the code, and gave a 7-point outline of the loop from memory instead: model and optimizer init; dataloaders; epochs; zero grad, forward, `ignore_index` targets; loss; optimizer step; periodic sample and validation loss. Order and masking right. Missed: the backward pass (you listed zero grad, loss, optimizer step, no backward); said the loss is computed "from probs" where it should be logits; did not mention eval mode and no-grad for validation and sampling, switching back to train mode, or averaging the validation loss over counted targets rather than over batches. All pointed out by Claude when you asked what was missing. Next: you write the loop directly.
 - 23:07, clarification. Specs are back, but Claude writes them in a fixed format and you review them, because the goal is using specs for AI-assisted coding. Next: you review `Instruct/training_spec.md`, then write the loop.
+- 23:09, clarification. The loop is built in steps. Claude wrote a basic `train_instruct.py` that runs on the tiny model but leaves things out on purpose, as you asked; only the device transfer was named. You find and fill the gaps. Step 1: make training itself correct (spec rules 1-5). Step 2: measuring (rules 1, 2, 6-10) with loss graphs. Step 3: gradient graphs, with the spec rule for them written by you. Step 4: saving (11-12), then the real run. Gaps you find count as found by you; gaps found by the tests or named by Claude are logged as such.
 
 ### Item 8: Training-loop extras (appendix D, Secondary, Bug hunt, 15 min)
 

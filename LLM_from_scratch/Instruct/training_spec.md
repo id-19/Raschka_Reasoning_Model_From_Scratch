@@ -1,74 +1,79 @@
-# Training loop: brief and spec
+# Spec: instruction fine-tuning loop
 
-Part A is the brief, written by Claude: the goal and the constraints. Part B is yours: the spec for the loop.
+Written by Claude in the [spec format](../spec_format.md), for you to review. Your earlier draft is in git (commit 7265062).
 
-Order of work:
+## 1. Goal
 
-1. You write Part B.
-2. Claude reviews it and tells you what is wrong, vague or missing, and why it matters.
-3. You revise it until Claude says it is correct and complete. Then Claude writes the tests.
-4. You write the loop in `train_instruct.py`.
+Fine-tune GPT-2 124M so that it answers instructions it hasn't seen and stops when it's done. The run must leave behind the best model and the numbers that show it improved.
 
-## Part A: the brief
+## 2. Given
 
-**Goal:** fine-tune GPT-2 124M so that it answers instructions it hasn't seen, in the right format, and stops when it's done.
+From `instruct_setup.py`:
 
-**What you're given** (`instruct_setup.py`):
+- `make_loaders(quick)` returns `train_loader, val_loader, test_entries`. A batch is `(inputs, targets)`, both int64, shape `(B, T)`, on the CPU. T and the number of counted targets change from batch to batch.
+- **Targets are already shifted:** `targets[b, t]` is the token after `inputs[b, t]`. Prompt and padding positions are -100. A target that isn't -100 is a **counted target**.
+- `load_splits()` returns the raw `train, val, test` examples.
+- `load_model(quick)` returns `model, device`. `model(inputs)` returns logits, shape `(B, T, 50257)`. Dropout is 0.1.
+- `print_samples(model, entries, device)` prints the model's answers.
 
-- `train_loader` and `val_loader`. Each batch is `(inputs, targets)`, both `(B, T)`, on the CPU. T changes from batch to batch, and so does the number of targets that aren't -100.
-- `model` and the `device` it is on. Dropout is 0.1. `model(inputs)` returns logits of shape `(B, T, 50257)`.
-- `print_samples`, for reading the model's answers.
-- `--quick`: 32 examples and a tiny untrained model on the CPU, for debugging.
+## 3. Interface
 
-**Constraints:**
+In `train_instruct.py`:
 
-- It runs on your Mac. About 7.8 GB of disk was free on 2026-12-12. The model is about 0.5 GB in fp32, and AdamW's state is about twice that.
-- The run may be interrupted.
-- The test examples are for the end only.
+**`evaluate(model, loader, device)`**
+- Returns the loss over everything in `loader`, as a Python float.
+- Changes nothing.
 
-**The run is a success when:**
+**`train(model, train_loader, val_loader, device, epochs, lr, eval_every, out_dir, sample_entries=())`**
+- Returns the history: a list of records `{"step", "train_loss", "val_loss"}`.
+- Changes the model's weights. When it returns, the model has the **last** weights, not the best.
+- Writes `best.pt` and `history.jsonl` in `out_dir`, replacing any from an earlier run.
 
-- You can show from recorded numbers, not from impressions, that the model got better on data it wasn't trained on.
-- You can say at which step it was best, and you still have that model.
-- The answers to test instructions follow the format and end by themselves.
+**The script** trains, loads `best.pt` back, then prints answers to 3 test instructions.
 
-## Part B: your spec
+| Setting | Real run | `--quick` |
+|---|---|---|
+| Optimizer | AdamW, weight decay 0.1 | same |
+| Learning rate | 5e-5 | 1e-3 |
+| Epochs | 2 (228 steps) | 2 (16 steps) |
+| `eval_every` | 20 steps | 5 steps |
+| `out_dir` | `runs/gpt2` | `runs/quick` |
 
-### How to write it
+## 4. Rules
 
-A spec says what must be true, not how to code it. Someone else should be able to write the loop from it, and a tester should be able to prove them wrong.
+**Loss**
+1. Loss is cross-entropy on the logits, averaged over counted targets only. The targets are not shifted again.
+2. `evaluate` averages over all counted targets in the loader, not over batches. The same examples give the same loss at any batch size, to within 1e-3.
 
-Two versions of one line from the `generate` spec:
+**Training**
 
-- Vague: "supports top-k sampling".
-- Testable: "with `top_k=k`, every token outside the k most likely has chance exactly 0".
+3. One step is one batch and one weight update, using only that batch's gradients.
+4. Dropout is on for every training step, including the first one after an evaluation or a sample.
+5. If a batch's loss is NaN or infinite, stop with an error that names the step, before updating the weights.
 
-For each line you write, ask: what test would fail if this were wrong? If you can't name one, the line is too vague.
+**Measuring**
 
-### 1. Interface
+6. Dropout is off during `evaluate`, and no gradients are computed. Afterwards the model is in the mode it was in before.
+7. A record is made at step 0 (before any update), every `eval_every` steps, and after the last step. No step is recorded twice.
+8. `train_loss` covers the counted targets trained on since the previous record. It is `None` at step 0.
+9. Each record is printed and added to `history.jsonl` when it is made, so an interrupted run keeps its numbers.
+10. At each record, the model's answers to `sample_entries` are printed. The script uses 2 validation examples. Test examples are used only after training.
 
-Which functions are there? What does each one take and return?
-1. The dataloader, calling .next() on this, or iterating on some given list of batches with a for loop....should give batches of shape (B,T) for both inputs and targets...where T varies only across batch, not inside a single batch + T <= context_length. The batches are padded with padding tokens to make them rectangular, and the targets are set to a given ignore_index token when the target is part of the prompt, or when the input sequence includes padding tokens.
-2. The model, on calling it like model(batch_input), returns a (B,T, vocab_size) tensor.
-3. The loss function calculates cross entropy loss only at the time steps where either EOS or a valid token of the response is being calculated i.e. ignores all targets set to ignore_index in the loss calculation.
+**Saving**
 
-### 2. Training
+11. `best.pt` holds the weights, step and validation loss of the record with the lowest validation loss so far. Loading it and running `evaluate` gives that loss again.
+12. If the run is interrupted at any moment, even during a save, a complete `best.pt` from the best finished save is still there.
 
-What must be true of every training step? Which settings do you choose (optimizer, learning rate, epochs), and why those?
-Every training step must see a decrease in training loss, it will have an optimizer step on the calculated loss.
+## 5. Out of scope
 
-### 3. Measuring
+- Resuming an interrupted run. It's only 228 steps, so start again.
+- Learning-rate schedules and gradient clipping (item 8).
+- LoRA (item 9).
+- Scoring the answers automatically. You read them.
 
-What do you measure, on which data, and how often? What makes two of your numbers comparable?
+## 6. Done when
 
-### 4. Saving
-
-What do you save, and when? What can you do with the file afterwards?
-
-### 5. What could go wrong
-
-List the silent failures: the loop runs, the loss goes down, and the result is still wrong. Which line of your spec rules out each one?
-
-### 6. Out of scope
-
-What are you deliberately leaving out?
+- The tests for the rules above pass, on the tiny model.
+- **It can memorise:** trained 100 times on one batch at learning rate 1e-3, the tiny model's loss on that batch falls below 0.1.
+- `--quick` runs to the end, and validation loss is lower at the end than at step 0.
+- **In the real run,** the best validation loss is lower than at step 0, and the answers to the 3 test instructions follow the format and stop by themselves.
