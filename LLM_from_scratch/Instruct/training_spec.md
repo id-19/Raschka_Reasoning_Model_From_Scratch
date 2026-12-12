@@ -5,8 +5,8 @@ Part A is the brief, written by Claude: the goal and the constraints. Part B is 
 Order of work:
 
 1. You write Part B.
-2. Claude reviews it: what is ambiguous, what is missing.
-3. You revise it. Claude writes tests from your spec, and only from your spec.
+2. Claude reviews it and tells you what is wrong, vague or missing, and why it matters.
+3. You revise it until Claude says it is correct and complete. Then Claude writes the tests.
 4. You write the loop in `train_instruct.py`.
 
 ## Part A: the brief

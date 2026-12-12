@@ -291,7 +291,7 @@ Done when:
 - 19:29, dataset downloaded (`Instruct/data/instruction-data.json`, 1,100 examples). Claude dropped 25 repeated prompts, because 6 test and val prompts also appeared in train: 913 train, 55 val, 107 test.
 - 19:29, you asked to design the training loop yourself, including its spec. Beyond the item's requirements, where the loop may be AI-written.
 - AI wrote: `Instruct/instruct_setup.py` (data, prompt format, model loading, sampling), the brief in part A of `Instruct/training_spec.md`, and the empty `Instruct/train_instruct.py`. Checked on a tiny model only; the real GPT-2 run hasn't been started.
-- Order of work: you write the spec, Claude reviews it, Claude writes tests only from your spec, you write the loop.
+- Order of work: you write the spec, Claude reviews it until it is correct and complete (your request, 19:31), Claude writes the tests, you write the loop.
 
 ### Item 8: Training-loop extras (appendix D, Secondary, Bug hunt, 15 min)
 
