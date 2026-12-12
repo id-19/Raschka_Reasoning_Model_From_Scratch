@@ -1,5 +1,12 @@
 # Test-out: Build a Large Language Model (From Scratch)
 
+## 0. Where you are (2026-12-12)
+
+- **Now: item 7**, instruction fine-tuning (`Instruct/`). It is the last Core item.
+- Then: item 8 (training-loop extras), item 9 (LoRA, applied to item 7's model), concept questions 8-12.
+- Items 1-5 are done. Item 6 is waived (reason in its section).
+- Open on items 4 and 5: which bugs you found by reading and which only by running.
+
 ## 1. Purpose
 
 - This test decides, chapter by chapter, which parts of the book you can skip. The bar is knowing all the useful material in the LLM book well.
@@ -35,7 +42,7 @@ uv add torch tiktoken numpy matplotlib transformers
 Data:
 
 - Item 4: any short public-domain text (the book uses the short story "The Verdict").
-- Item 6: the UCI SMS Spam Collection.
+- Item 6 (waived): the UCI SMS Spam Collection, in `Classify/sms_spam_collection/`.
 - Item 7: any small Alpaca-style instruction JSON (the book uses about 1.1k examples).
 
 ## 4. Items
@@ -45,9 +52,9 @@ Data:
 | 1 | Data pipeline | ch2 | Core | Done | - |
 | 2 | Causal multi-head attention | ch3 | Core | Done: Pass (cold rewrite) | 20 min |
 | 3 | GPT-2 124M model | ch4 | Core | Done: Shaky (cold attempt) | 30 min |
-| 4 | Pretraining loop + sampling | ch5 | Core | Both | 45 min |
-| 5 | Load OpenAI GPT-2 weights | ch5 | Core | Bug hunt | 45 min |
-| 6 | Classification fine-tuning | ch6 | Secondary | Hand-write | 30 min |
+| 4 | Pretraining loop + sampling | ch5 | Core | Done: Shaky (hand-write part); all 8 bugs fixed | 45 min |
+| 5 | Load OpenAI GPT-2 weights | ch5 | Core | Done: all 7 bugs fixed; grade pending | 45 min |
+| 6 | Classification fine-tuning | ch6 | Secondary | Waived | 30 min |
 | 7 | Instruction fine-tuning | ch7 | Core | Hand-write | 45 min |
 | 8 | Training-loop extras | appendix D | Secondary | Bug hunt | 15 min |
 | 9 | LoRA | appendix E | Secondary | Hand-write | 30 min |
@@ -144,6 +151,63 @@ Done when:
 - With `top_k=k`, every sampled token is among the top k.
 - Every planted bug in the loop is found.
 
+**Log (kept by Claude from 2026-12-10, at your request).** Code: `Pretrain/pretrain.py`, checks: `Pretrain/test_pretrain.py` (14 checks).
+
+- Start: not recorded. Scaffold ready about 13:50; first question 14:01.
+- AI wrote: imports, tokenizer helpers, signatures, the spec docstrings (the `calc_loss_batch` one was expanded at 14:01 because the first stub didn't explain the task), `__main__`, the test file.
+- `calc_loss_batch`:
+  - 14:02, clarification: what L is (the training sequence length). Spec wording, not a lookup.
+  - 14:03, concept lookup (minor): confirmed the cross-entropy formula, −log p(correct), averaged. You had the form; asked to confirm it.
+  - 14:15, first version: 21.2 at init instead of 10.8. You asked Claude to check. Bugs found by Claude:
+    - `probs[:, i, targets]` mixed a slice with an index tensor, which took a B×B grid of (row, target) pairs instead of B matched pairs. API (indexing semantics).
+    - Divided by B×(L+1) (`batch.numel()`) instead of B×L predictions. Detail-level.
+    - Returned shape `(1,)`, not a scalar. API.
+  - 14:20-14:25, API lookup: removing the loop. Needed a full walk-through of flatten + paired integer indexing (`flat[torch.arange(N), t]`) and why a slice doesn't pair.
+  - 14:31, second version: 4.36 at init. Bug found by Claude on request: `log_softmax` applied *after* picking the correct logit, so it normalized across the B×L predictions instead of across the vocabulary. **Concept bug**: the softmax has to run over the vocab at each position.
+  - The shift itself (`batch[:, :-1]` in, `batch[:, 1:]` targets) was right from the first version.
+- `generate`:
+  - 14:35, API lookup: `torch.multinomial` for sampling.
+  - 14:36, concept lookup: where temperature goes (divide the logits by T before the softmax). This weakens concept question 8 as closed-book evidence.
+  - 14:37, concept clarification: you thought of temperature as "the variance in sampling" and didn't know it goes above 1. Explained that it scales the logits, which changes how spread out the distribution is (its entropy), that T > 1 flattens it, and that float division by 0 gives inf/nan in torch rather than an error.
+  - 14:39, API lookup: `torch.topk` (returns both values and indices; you thought it returned only the ids). Also asked for more on the Boltzmann origin of "temperature" (background, not needed for the item).
+  - 14:45, `calc_loss_batch` passes all 4 loss checks (Claude ran them on a scratch copy, because the half-written `generate` didn't parse yet). Init loss 10.95.
+  - 14:45, you asked to be taught `generate` step by step after struggling to combine temperature, top-k, sampling and eos. From here `generate` is guided, one piece at a time (greedy loop, then temperature, then top-k, then eos), with you writing each piece. This counts as a concept lookup for the function as a whole.
+  - 14:47, at your request, Claude split `generate` into one scaffold file per step (`Pretrain/gen_step1_greedy.py` ... `gen_step4_eos.py`), each with that step's instructions in its docstring. The tests take the step file's name and run the checks up to that step (4, 6, 9, 10). `pretrain.py` imports the step 4 `generate`. Your half-written draft was replaced; a copy is in Claude's scratchpad (`pretrain_before_scaffold.py`).
+  - 14:50, you said the step files made it too easy. Claude rewrote all four as behaviour-only specs (what the output must do, no how-to). For 3 minutes the step 3 and 4 files held how-to hints (topk cutoff with -inf, where the eos check goes); the step 1 and 2 how-to had already been given in chat at 14:45 and 14:35.
+  - 15:03, step 1 (greedy) passes 4/4 (`gen_step1_greedy.py`), written by you from the behaviour spec. About 13 min after the 14:50 rewrite.
+  - 15:04, at your request, from here on the next step's file is created only after the current step passes, with your passing code copied in. The empty step 3 and 4 scaffolds were deleted.
+  - 15:08, step 2 (temperature) passes 6/6 (`gen_step2_temperature.py`), about 5 min. An earlier version created a `torch.Generator` inside `generate` and seeded it with 42, which failed "temperature > 0 actually samples" (1 distinct output over 5 seeds): every call replayed the same random draws and ignored the caller's seed. You removed it yourself; you asked Claude why it had failed (explained after it passed). Step 3 file created from your step 2 code (6/9 to start).
+  - 15:23, step 3 at 7/9; you were lost ("topk returns top 2 instead of 3") and asked for help. Claude explained:
+    - The `(40000, 2)` shapes came from the frequency test, which uses `top_k=2` on purpose; topk was fine.
+    - Bug found by Claude on request: `indices[new_idxs]` indexed *rows* of `indices` with a `(B,)` tensor, giving `(B, k)` instead of one token per row, so k tokens were appended per step. Same pairing mistake as the loss at 14:15 (needs a matched row index). API/indexing.
+    - A second issue was only pointed at, not named: what `values` holds before the softmax applied to it.
+  - 15:27, step 3 (top-k) passes 9/9. You fixed both yourself: the row pairing (`indices[torch.arange(B), new_idxs]`), and the double softmax (top-k values are already probabilities, so renormalize, don't softmax again). Note for grading: the renormalization uses `F.normalize`, which is L2 normalization (rows don't sum to 1; [0.5, 0.3, 0.1] -> sum 1.52). It passes only because `torch.multinomial` divides by the row sum itself, so any positive scaling works. Concept right (renormalize over the top k), API wrong. Step 4 file created from your step 3 code (9/10 to start).
+  - 15:30, follow-up question (API): why `indices[new_idxs]` didn't pick per row. Explained the integer-indexing shape rule and `gather` as the per-row pick. The same pairing mistake caused two of this item's bugs (loss at 14:15, top-k at 15:23): worth drilling.
+  - 19:23, clarification (API): asked whether `x[:, c]` with c `(B,)` gives `(B, 1)`. It gives `(B, B)`. The `:` keeps every row, and c picks B columns in each one. Same shape rule as the 15:30 entry.
+  - 2026-12-11 01:59, step 4 (eos) started. Baseline 9/10: only the eos check fails (no eos handling yet). A detour at 01:55 (an HTML lesson plan for another tutor) was dropped at your request.
+  - 02:01, clarification (concept, good question): asked why batched eos is out of scope. Answered: tensors must stay rectangular, so rows that finish early need filling; and different-length prompts need padding plus an attention mask the model doesn't have. Offered an optional batched-eos check.
+  - 02:11, you started writing the eos stop (timer for step 4 starts here).
+  - 02:12, API lookup: how to compare a token tensor with eos_id (`==` gives a bool tensor; `.item()` / `.any()` / `.all()` turn it into a Python bool).
+  - 02:16, first eos attempt (break before appending, B == 1 guard): 9/10. The eos check passes; context cropping now crashes (`'bool' object has no attribute 'item'`). Claude ran the checks at your request and reported only the test output.
+  - 02:17, step 4 passes 10/10 (fixed the `eos_id=None` case yourself). Step 4 took about 6 min, one API lookup. `pretrain.py` now imports `gen_step4_eos`; full check file 14/14. Part 1 (hand-write) done.
+  - 02:18, part 2 handed over: `Pretrain/train_loop.py` (AI-written, planted bugs, count not given). Claude smoke-tested it runs on a tiny model. Answer key kept by Claude outside the repo. You read and list suspects (line + why) before running.
+
+**Part 2 result (checked 2026-12-12 against Claude's answer key): all 8 planted bugs fixed.**
+
+- The bugs:
+  1. The train split ran past the split point into the val split (leakage).
+  2. `calc_loss_loader` divided by the loader's length, not by the number of batches used.
+  3. `generate_and_print_sample` left the model in eval mode, so dropout stayed off.
+  4. The sampling context size came from `pos_emb.weight.shape[1]` (the embedding size), not `shape[0]`.
+  5. `zero_grad` was called once, before the loop, so gradients accumulated.
+  6. `tokens_seen` counted rows, not tokens.
+  7. Perplexity used the mean of all val losses over training, not the final one.
+  8. The resumed optimizer was built over the old model's parameters.
+- Training run (`Pretrain/loss.png`): train loss goes to about 0, and val loss bottoms out near 6.7, then climbs to about 8.6. The model overfits, as expected.
+- Not recorded: which bugs were found by reading and which by running, the time taken, and your explanation of the train/val gap (concept question 10).
+- **Item grade: Shaky.** Part 1 had a concept bug (softmax over the wrong axis) and concept lookups (`generate` was guided), so the bug hunt can't lift it to Pass.
+- Extra: `Pretrain/train_pretrained.py` continues training from the GPT-2 weights. Not part of the test.
+
 ### Item 5: Load OpenAI GPT-2 weights (ch5, Core, Bug hunt, 45 min)
 
 Bug hunt:
@@ -160,7 +224,27 @@ Done when:
   - Matching logits is strong evidence that the item 2-3 code computes the same function as GPT-2 in eval mode, because pretrained weights can't adapt around a bug the way training can.
   - It does not test dropout or train-mode behaviour, or positions beyond the prompt length. The causality test and item 4's training run cover those.
 
+**Log.** Code: `GPT2/load_weights.py`. Answer key kept outside the repo.
+
+- 2026-12-11 16:50, file handed over. A correct load of these weights into the item-3 model matches HF logits to about 1.8e-4 max abs diff, so the model itself is close enough for the done-when bar. You read and list suspects (line + why) before running.
+- **Result (checked 2026-12-12): all 7 planted bugs fixed.** Claude ran the file: max abs diff 1.68e-4 (mean 2.6e-5) on a (2, 37) batch, and the greedy continuation is coherent English.
+  1. `out_head` was copied from `tok_emb` before `wte` was loaded.
+  2. `c_attn.weight` was reshaped instead of transposed.
+  3. K and V were swapped (weights and biases).
+  4. The attention `c_proj.weight` was not transposed. It is square, so nothing crashed.
+  5. `ln1`'s scale and shift were swapped.
+  6. The MLP `c_proj.weight` was reshaped instead of transposed.
+  7. `fnorm.beta` was never loaded.
+- Grade: Pass if you found them all by reading, Shaky if some came from running. Not recorded yet.
+
 ### Item 6: Classification fine-tuning (ch6, Secondary, Hand-write, 30 min)
+
+**Waived on 2026-12-12, at your request.** It doesn't count for or against the whole-book grade.
+
+- Most of the remaining work was an SMS data loader, which is not what the item tests.
+- Still to know: why classification reads the last token (concept question 9). Reward models put a score head in the same place.
+- The unfinished code is kept as it was in `Classify/`. `load_sms.py` stops mid-line and doesn't run.
+- Optional project after item 7: a head that scores options given in the prompt, as some 2026 "decision models" do, instead of fixed classes.
 
 Hand-write:
 
@@ -212,7 +296,7 @@ Done when:
 
 - Right after wrapping, outputs are identical to the original model.
 - You report trainable vs total parameters.
-- You apply it to item 6 or 7 and compare to full fine-tuning.
+- You apply it to item 7 and compare to full fine-tuning.
 - You can explain how to merge LoRA into the base weights for inference.
 
 ## 5. Concept questions
@@ -244,7 +328,7 @@ Claude grades each item from your code, the log, your bug lists and the answers.
   - **Pass:** every planted bug found by reading, before running.
   - **Shaky:** some found only by running and debugging, or one or two missed.
   - **Fail:** three or more missed.
-- **Whole book:** skip it if every Core item is Pass and at most one Secondary item is Shaky. Otherwise read only the chapters or sections graded Shaky or Fail.
+- **Whole book:** skip it if every Core item is Pass and at most one Secondary item is Shaky (waived items don't count). Otherwise read only the chapters or sections graded Shaky or Fail.
 - Item 1 is already Pass on concept.
 
 ## 7. What to bring back
@@ -270,7 +354,7 @@ Claude grades each item from your code, the log, your bug lists and the answers.
   - [x] RoPE (2026-12-09): `MHA/mha_rope.py` passes 8/8 in `MHA/test_rope.py`, using neighbouring pairs. The last bug was that `_rot_q_k` built the rotated q and k but never returned them (a rebound local name doesn't change the caller's tensor).
   - [x] QK-norm (2026-12-10): `MHA/mha_qknorm.py` passes 8/8 in `MHA/test_qknorm.py`. You worked through the concepts (why logits grow, why the gain is multiplicative, why q and k each get a weight once RoPE comes after the norm); the three `nn.RMSNorm` lines were AI-written at your request.
   - [ ] Optional: sliding-window attention.
-- [x] Step 6: item 3 (2026-12-10): **Shaky**, 15/15 after fixes. Details under item 3. Next: item 4.
+- [x] Step 6: item 3 (2026-12-10): **Shaky**, 15/15 after fixes. Details under item 3.
 
 Section 9 is safe to read now.
 
