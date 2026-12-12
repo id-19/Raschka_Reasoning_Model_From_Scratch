@@ -273,6 +273,11 @@ Done when:
 - Responses on held-out instructions follow the format.
 - You can explain why -100 (`ignore_index`), why one end-of-text token is kept, and what masking the prompt changes.
 
+**Log.** Code: `Instruct/collate_step1.py`, checks: `Instruct/test_collate.py` (8 checks).
+
+- 2026-12-12 18:28, step 1 (padding, shift, ignored targets, truncation) handed over as a behaviour-only spec, 0/8 to start. AI wrote: imports, signature, spec, `__main__`, the test file. Claude checked the tests against a reference solution (8/8) and seven broken versions (all caught).
+- Step 2 (masking the prompt) is created once step 1 passes. The instruction dataset and training run come after that.
+
 ### Item 8: Training-loop extras (appendix D, Secondary, Bug hunt, 15 min)
 
 Bug hunt:
