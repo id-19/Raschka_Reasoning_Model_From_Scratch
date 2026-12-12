@@ -5,7 +5,7 @@
 - **Now: item 7**, instruction fine-tuning (`Instruct/`). It is the last Core item.
 - Then: item 8 (training-loop extras), item 9 (LoRA, applied to item 7's model), concept questions 8-12.
 - Items 1-5 are done. Item 6 is waived (reason in its section).
-- Open on items 4 and 5: which bugs you found by reading and which only by running.
+- Open on item 4: your explanation of the train/val gap (concept question 10).
 
 ## 1. Purpose
 
@@ -53,7 +53,7 @@ Data:
 | 2 | Causal multi-head attention | ch3 | Core | Done: Pass (cold rewrite) | 20 min |
 | 3 | GPT-2 124M model | ch4 | Core | Done: Shaky (cold attempt) | 30 min |
 | 4 | Pretraining loop + sampling | ch5 | Core | Done: Shaky (hand-write part); all 8 bugs fixed | 45 min |
-| 5 | Load OpenAI GPT-2 weights | ch5 | Core | Done: all 7 bugs fixed; grade pending | 45 min |
+| 5 | Load OpenAI GPT-2 weights | ch5 | Core | Done: Shaky; all 7 bugs fixed | 45 min |
 | 6 | Classification fine-tuning | ch6 | Secondary | Waived | 30 min |
 | 7 | Instruction fine-tuning | ch7 | Core | Hand-write | 45 min |
 | 8 | Training-loop extras | appendix D | Secondary | Bug hunt | 15 min |
@@ -204,8 +204,9 @@ Done when:
   7. Perplexity used the mean of all val losses over training, not the final one.
   8. The resumed optimizer was built over the old model's parameters.
 - Training run (`Pretrain/loss.png`): train loss goes to about 0, and val loss bottoms out near 6.7, then climbs to about 8.6. The model overfits, as expected.
-- Not recorded: which bugs were found by reading and which by running, the time taken, and your explanation of the train/val gap (concept question 10).
-- **Item grade: Shaky.** Part 1 had a concept bug (softmax over the wrong axis) and concept lookups (`generate` was guided), so the bug hunt can't lift it to Pass.
+- You found some of the bugs only by running (your report, 2026-12-12; which ones wasn't recorded), so the bug hunt is Shaky too.
+- Not recorded: the time taken, and your explanation of the train/val gap (concept question 10).
+- **Item grade: Shaky.** Part 1 had a concept bug (softmax over the wrong axis) and concept lookups (`generate` was guided), and some part 2 bugs were found only by running.
 - Extra: `Pretrain/train_pretrained.py` continues training from the GPT-2 weights. Not part of the test.
 
 ### Item 5: Load OpenAI GPT-2 weights (ch5, Core, Bug hunt, 45 min)
@@ -235,7 +236,7 @@ Done when:
   5. `ln1`'s scale and shift were swapped.
   6. The MLP `c_proj.weight` was reshaped instead of transposed.
   7. `fnorm.beta` was never loaded.
-- Grade: Pass if you found them all by reading, Shaky if some came from running. Not recorded yet.
+- **Grade: Shaky.** You found some of the bugs only by running (your report, 2026-12-12; which ones wasn't recorded). None were missed.
 
 ### Item 6: Classification fine-tuning (ch6, Secondary, Hand-write, 30 min)
 
