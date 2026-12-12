@@ -285,7 +285,10 @@ Done when:
 - 19:11, first reported run: 7/8, only `allowed_max_length` fails. You asked what the test checks and why it fails. Explained by Claude on request: a truncated example gets end-of-text as its last target instead of its true next token. The fix was left to you. Detail-level; the shift, padding and ignored targets were right.
 - 19:13, step 1 passes 8/8. You wrote the fix yourself (the last target is the true next token when the example was cut). About 39 min from your first question at 18:34 (start time not stated). No concept lookups; one bug explained by Claude on request.
 - 19:13, step 2 (masking the prompt) created from your step 1 code as `Instruct/collate_step2.py`, 10/14 to start. AI wrote: the signature, unpacking the pairs, and the 6 new checks (tested against a reference and five broken versions).
-- After step 2: the instruction dataset and the training run.
+- 19:17, follow-up on finished step 1 code: how to mask padding when the text itself contains 50256. Explained by Claude: decide by position (the example's length), not by token value.
+- 19:27, step 2 (prompt masking) passes 14/14, about 14 min after it was handed over, with no lookups or help. You got the off-by-one right: the target at position `prompt_len - 1` is the first response token, so it stays.
+- Hand-write part done: about 53 min in total from 18:34 (target 45, Pass limit about 67). Grade waits for the training run and the three explanations.
+- Next: the instruction dataset and the training run.
 
 ### Item 8: Training-loop extras (appendix D, Secondary, Bug hunt, 15 min)
 

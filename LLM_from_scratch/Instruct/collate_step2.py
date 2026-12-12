@@ -37,6 +37,8 @@ def collate(batch, pad_token_id=50256, ignore_index=-100, allowed_max_length=Non
             temp = torch.tensor(item[:max_len], dtype=torch.long)
             inp = temp
             targ = torch.cat((temp[1:], torch.tensor((1,)).fill_(pad_token_id if len(item) == max_len else item[max_len])))
+        if mask_prompt == True and prompt_len > 0:
+            targ[:prompt_len - 1] = ignore_index
         inputs.append(inp)
         targets.append(targ)
     return torch.stack(inputs, dim=0).to(device), torch.stack(targets, dim=0).to(device)
