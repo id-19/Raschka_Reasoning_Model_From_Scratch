@@ -48,10 +48,14 @@ For each line you write, ask: what test would fail if this were wrong? If you ca
 ### 1. Interface
 
 Which functions are there? What does each one take and return?
+1. The dataloader, calling .next() on this, or iterating on some given list of batches with a for loop....should give batches of shape (B,T) for both inputs and targets...where T varies only across batch, not inside a single batch + T <= context_length. The batches are padded with padding tokens to make them rectangular, and the targets are set to a given ignore_index token when the target is part of the prompt, or when the input sequence includes padding tokens.
+2. The model, on calling it like model(batch_input), returns a (B,T, vocab_size) tensor.
+3. The loss function calculates cross entropy loss only at the time steps where either EOS or a valid token of the response is being calculated i.e. ignores all targets set to ignore_index in the loss calculation.
 
 ### 2. Training
 
 What must be true of every training step? Which settings do you choose (optimizer, learning rate, epochs), and why those?
+Every training step must see a decrease in training loss, it will have an optimizer step on the calculated loss.
 
 ### 3. Measuring
 
