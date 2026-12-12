@@ -64,6 +64,10 @@ In `train_instruct.py`:
 11. `best.pt` holds the weights, step and validation loss of the record with the lowest validation loss so far. Loading it and running `evaluate` gives that loss again.
 12. If the run is interrupted at any moment, even during a save, a complete `best.pt` from the best finished save is still there.
 
+**Repeating a run**
+
+13. The script sets a random seed before it builds the loaders and the model. Two `--quick` runs of the same code print exactly the same numbers.
+
 ## 5. Out of scope
 
 - Resuming an interrupted run. It's only 228 steps, so start again.
