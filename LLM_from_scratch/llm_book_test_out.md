@@ -2,7 +2,7 @@
 
 ## 0. Where you are (2026-12-12)
 
-- **Now: item 7**, instruction fine-tuning (`Instruct/`). It is the last Core item.
+- **Now: item 7**, instruction fine-tuning (`Instruct/`). It is the last Core item. The collate function is done; next is your spec for the training loop (`Instruct/training_spec.md`, part B).
 - Then: item 8 (training-loop extras), item 9 (LoRA, applied to item 7's model), concept questions 8-12.
 - Items 1-5 are done. Item 6 is waived (reason in its section).
 - Open on item 4: your explanation of the train/val gap (concept question 10).
@@ -288,7 +288,10 @@ Done when:
 - 19:17, follow-up on finished step 1 code: how to mask padding when the text itself contains 50256. Explained by Claude: decide by position (the example's length), not by token value.
 - 19:27, step 2 (prompt masking) passes 14/14, about 14 min after it was handed over, with no lookups or help. You got the off-by-one right: the target at position `prompt_len - 1` is the first response token, so it stays.
 - Hand-write part done: about 53 min in total from 18:34 (target 45, Pass limit about 67). Grade waits for the training run and the three explanations.
-- Next: the instruction dataset and the training run.
+- 19:29, dataset downloaded (`Instruct/data/instruction-data.json`, 1,100 examples). Claude dropped 25 repeated prompts, because 6 test and val prompts also appeared in train: 913 train, 55 val, 107 test.
+- 19:29, you asked to design the training loop yourself, including its spec. Beyond the item's requirements, where the loop may be AI-written.
+- AI wrote: `Instruct/instruct_setup.py` (data, prompt format, model loading, sampling), the brief in part A of `Instruct/training_spec.md`, and the empty `Instruct/train_instruct.py`. Checked on a tiny model only; the real GPT-2 run hasn't been started.
+- Order of work: you write the spec, Claude reviews it, Claude writes tests only from your spec, you write the loop.
 
 ### Item 8: Training-loop extras (appendix D, Secondary, Bug hunt, 15 min)
 
