@@ -8,3 +8,6 @@ __pycache__/
 
 # Model checkpoints (1.8 GB each)
 *.pt
+
+# Private training text (never commit)
+LLM_from_scratch/Pretrain/private/
