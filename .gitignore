@@ -11,3 +11,6 @@ __pycache__/
 
 # Private training text (never commit)
 LLM_from_scratch/Pretrain/private/
+
+# Debug runs on the tiny model
+LLM_from_scratch/Instruct/runs/quick/

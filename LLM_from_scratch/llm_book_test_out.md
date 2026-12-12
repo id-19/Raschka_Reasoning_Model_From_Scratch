@@ -2,7 +2,7 @@
 
 ## 0. Where you are (2026-12-12)
 
-- **Now: item 7**, instruction fine-tuning (`Instruct/`). It is the last Core item. The collate function is done; next is step 1 of the loop, in `Instruct/train_instruct.py` (see the 23:09 entry in item 7).
+- **Now: item 7**, instruction fine-tuning (`Instruct/`). It is the last Core item. The collate function is done; the loop is written and tested (see the 23:38 entry in item 7); next is the notebook `Instruct/look_inside.ipynb`, then the real run.
 - Then: item 8 (training-loop extras), item 9 (LoRA, applied to item 7's model), concept questions 8-12.
 - Items 1-5 are done. Item 6 is waived (reason in its section).
 - Open on item 4: your explanation of the train/val gap (concept question 10).
@@ -307,6 +307,10 @@ Done when:
 - 23:23, clarification. You reviewed the training spec and thought it was fine. Claude then found it had no random seed and added rule 13.
 - 23:35, concept. Gaps you found in the basic loop by reading, before any tests: no `zero_grad`; no `model.train()` / `model.eval()`; no NaN or infinity check; no history returned; no checkpoint or best loss kept; no sampling. You also listed the device (named by Claude at 23:09) and the seed (named by Claude at 23:23). You asked whether `ignore_index` has a default (API lookup: yes, -100).
 - 23:35, concept gap. Named by Claude when you asked what else was missing: `evaluate` averages over batches instead of counted targets (Claude had pointed at the averaging at 23:23); no `torch.no_grad()` in `evaluate`; the train loss is one batch's, not the average since the last record; no records at step 0 or after the last step; nothing written to `history.jsonl`; the script never loads `best.pt` back.
+- 23:38, clarification. You decided not to write the loop yourself. Claude wrote the rest of `Instruct/train_instruct.py` (allowed: the rules let AI write training-loop scaffolding). What counts for you here is the list of gaps you found by reading. It passes all 13 tests in `Instruct/test_train.py` on the tiny model. The real GPT-2 run has not been done.
+- 23:38, concept, open. Why `evaluate` must average over tokens and not batches: you said it wasn't clear yet. Claude explained it again.
+- 23:38, concept. Your idea: measure train loss on a few fixed batches with `evaluate`, so it can be compared with validation loss. Added to the spec as rule 8.
+- 23:40, concept. Your idea: look at gradients by layer, and at whether the first tokens take most of the attention. Claude built `Instruct/look_inside.ipynb`; you run it and explain what you see.
 - Goal you set on 2026-12-12: finish the training loop, continue GPT-2's pretraining on an open poetry set plus your chat with Megha (text only), then instruction fine-tuning on that model.
 
 ### Item 8: Training-loop extras (appendix D, Secondary, Bug hunt, 15 min)

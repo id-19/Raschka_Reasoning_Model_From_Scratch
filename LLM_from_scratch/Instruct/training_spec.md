@@ -24,12 +24,12 @@ In `train_instruct.py`:
 - Returns the loss over everything in `loader`, as a Python float.
 - Changes nothing.
 
-**`train(model, train_loader, val_loader, device, epochs, lr, eval_every, out_dir, sample_entries=())`**
+**`train(model, train_loader, val_loader, device, epochs, lr, eval_every, out_dir, sample_entries=(), eval_batches=7)`**
 - Returns the history: a list of records `{"step", "train_loss", "val_loss"}`.
 - Changes the model's weights. When it returns, the model has the **last** weights, not the best.
 - Writes `best.pt` and `history.jsonl` in `out_dir`, replacing any from an earlier run.
 
-**The script** trains, loads `best.pt` back, then prints answers to 3 test instructions.
+**The script** trains, saves a graph of both losses as `loss.png`, loads `best.pt` back, then prints answers to 3 test instructions.
 
 | Setting | Real run | `--quick` |
 |---|---|---|
@@ -55,7 +55,7 @@ In `train_instruct.py`:
 
 6. Dropout is off during `evaluate`, and no gradients are computed. Afterwards the model is in the mode it was in before.
 7. A record is made at step 0 (before any update), every `eval_every` steps, and after the last step. No step is recorded twice.
-8. `train_loss` covers the counted targets trained on since the previous record. It is `None` at step 0.
+8. `train_loss` is `evaluate` on the same `eval_batches` training batches at every record, so it can be compared with `val_loss`: dropout is off for both, and both use the same weights.
 9. Each record is printed and added to `history.jsonl` when it is made, so an interrupted run keeps its numbers.
 10. At each record, the model's answers to `sample_entries` are printed. The script uses 2 validation examples. Test examples are used only after training.
 
