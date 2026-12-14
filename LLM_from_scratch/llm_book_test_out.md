@@ -2,7 +2,7 @@
 
 ## 0. Where you are (2026-12-14)
 
-- **Now: concept questions 8-12** (closed book, answers in `concept_answers.md`), started 15:27 on 2026-12-14. Item 8 redo done (Fail on time), item 9 done (Shaky).
+- **Now (resume after lunch, 2026-12-14): teaching sessions.** First the three S1 check questions (in the S1 entry at the end of section 5), then S2 (loss and training, 5.1-5.2), S3, S4, S5, then the final check. Plan: `teaching_plan.md`; Phase A steps 4-5 in `pretrain_plan.md`. Concept questions 8-12 done (Q8, Q9, Q11, Q12 Pass; Q10 Shaky).
 - Then: the rereads of Shaky and Fail sections, then the final book grade. Full order: `pretrain_plan.md`, Phase A.
 - Grades so far: items 1 and 2 Pass; items 3, 4, 5 and 7 Shaky (7 provisional); item 6 waived; item 8 Fail (first attempt); item 8 redo Fail (4 of 6 found; 2 off-syllabus bugs revealed), item 9 Shaky.
 - After the book: `pretrain_plan.md` Phases B-E (vanilla local run vs llama2.c, Muon, KDA + GQA hybrid, Colab/Modal, the exam).
