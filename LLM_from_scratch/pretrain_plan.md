@@ -15,7 +15,7 @@ Finish the remaining items first, robustly; the rereads come after.
 1. **Item 8 redo** (30 min, timeboxed): `Extras/train_extras_v2.py`, 6 planted bugs. You fix it yourself; running and debugging are allowed; Claude gives no answers or hints during the 30 minutes. Pass = `test_extras_v2.py` 7/7 and a correct schedule plot within 30 minutes, with a list of the bugs you fixed.
 2. **Item 9, LoRA** (45 min): as specified in the test-out file, applied to item 7, compared with full fine-tuning.
 3. **Concept questions 8-12** (30 min), closed book.
-4. **Reread the Shaky and Fail sections** (about 3 hours): appendix D; chapter 5, sections 5.1-5.5, then closed book write `generate` (temperature, top-k) and the loss-from-logits function; section 7.3, then concept question 11 again in your own words; a skim of chapter 4 (LayerNorm, feed-forward, block layout, dropout places).
+4. **Reread the Shaky and Fail sections** (about 3 hours): appendix D; chapter 5, sections 5.1-5.5, then closed book write `generate` (temperature, top-k) and the loss-from-logits function; section 7.3; a skim of chapter 4 (LayerNorm, feed-forward, block layout, dropout places).
 5. **Final book grade** by Claude.
 
 ## Phase B: Vanilla softmax LLM, pretrained properly, locally (8 GB M1, 5-10M parameters)
