@@ -54,3 +54,11 @@ It saves params from the input and output vocab,emb lookups.....it costs flexibi
 ### 5. Pre-LN vs post-LN: what changes, and why does pre-LN train more stably?
 
 post LN normalises after res addition.....this means the residual is no longer untouched, so it reduces the gradients' flow through our model.
+
+## Questions 8-12 (2026-12-14, closed book, 15:27-15:35)
+
+8. Temperature modulates the spread of our probabilities, used in softmax. A higher temperature makes the logits -> probs conversion more even, weighting tokens more evenly. As T -> 0, you basically start taking argmaxes of your parameters, as the ones with some weight basically go to infinity, while the others tend to zero. As T -> inf, you start getting basiically even sampling, where every token is equally likely. This is done by probs = smax(logits / T) btw.
+9. Only the last token has seen the full sequence and has the complete context, without it, you'd be sampling based on partial data, which would give you incorrect results.
+10. Overfitting. Either weight decay, or get a bigger corpus. Another option is mixing the dataset better(this can't be done halfway thru tho)
+11. The model doesn't learn on the pred loss in the prompt tokens itself i.e. it doesn't populate gradients based on losses from predicting prompt tokens.
+12. Rank controls the size and expressiveness of the adapter matrices i.e. how much complexity they can learn, and the size of the final weight update(bigger r = bigger update generally). B is init to zero to start with zero contri initially

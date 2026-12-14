@@ -1,11 +1,11 @@
 # Test-out: Build a Large Language Model (From Scratch)
 
-## 0. Where you are (2026-12-13)
+## 0. Where you are (2026-12-14)
 
-- **Now: item 8 redo**, `Extras/train_extras_v2.py` (6 bugs, 30-minute timebox, new bug-hunt rule in section 6). The first attempt is graded Fail and stays on record.
-- Then: item 9 (LoRA, applied to item 7's model), concept questions 8-12, then the rereads of Shaky and Fail sections, then the final book grade. Full order: `pretrain_plan.md`, Phase A.
-- Grades so far: items 1 and 2 Pass; items 3, 4, 5 and 7 Shaky (7 provisional); item 6 waived; item 8 Fail (first attempt).
-- After the book: `pretrain_plan.md` Phases B-E (cold rebuild, pretraining on Colab, the exam). Goal: "I can pretrain GPT-2 from scratch with a Haiku-class assistant or worse."
+- **Now: concept questions 8-12** (closed book, answers in `concept_answers.md`), started 15:27 on 2026-12-14. Item 8 redo done (Fail on time), item 9 done (Shaky).
+- Then: the rereads of Shaky and Fail sections, then the final book grade. Full order: `pretrain_plan.md`, Phase A.
+- Grades so far: items 1 and 2 Pass; items 3, 4, 5 and 7 Shaky (7 provisional); item 6 waived; item 8 Fail (first attempt); item 8 redo Fail (4 of 6 found; 2 off-syllabus bugs revealed), item 9 Shaky.
+- After the book: `pretrain_plan.md` Phases B-E (vanilla local run vs llama2.c, Muon, KDA + GQA hybrid, Colab/Modal, the exam).
 - Parked: the lean tracker (`Instruct/track_inside.py`, not yet run on GPT-2), the attention-sink comparison (`Instruct/sink_vs_paper.md`), the Colab bundle in Drive folder LLM_from_scratch_colab.
 - Open: the spec bug hunt (`Pretrain/data_spec_faulty.md`); concept question 10 (item 4's train/val gap).
 
@@ -430,6 +430,14 @@ Answer closed-book, 2-4 sentences each, in a file `concept_answers.md`.
 10. Train loss goes down while val loss goes up on a small corpus: why, and what would you change?
 11. In instruction fine-tuning, what changes when prompt tokens are masked from the loss?
 12. LoRA: what does the rank control, and why is B initialized to zero?
+
+**Questions 8-12 graded (2026-12-14, closed book, 15:27-15:35, about 8 minutes; answers in `concept_answers.md`).**
+
+- Q8 **Pass.** softmax(logits / T); T→0 approaches argmax (of the logits, not "parameters"), T→∞ approaches uniform.
+- Q9 **Pass.** Right idea; name the reason: the causal mask means only the last position attends to every token. Classification is not sampling.
+- Q10 **Shaky.** Diagnosis right (overfitting: the model memorises a small corpus). Missing the most practical fix, early stopping on validation loss (which item 7's best-checkpoint saving already does), and others: dropout, fewer epochs or a lower learning rate, a smaller model. Shuffling the data does not fix overfitting.
+- Q11 **Shaky.** Restates the mechanism only. Missing: prompt tokens still go through the model as context, only their loss is dropped; the gradient then trains only answer-writing, not modelling the prompt text; the reported loss is per answer token, so it is not comparable with an unmasked run. Reread section 7.3 as planned.
+- Q12 **Pass, one correction.** Rank bounds the rank of the update and sets the adapter's size, r × (d_in + d_out). With your `alpha / r` scaling, a bigger r does not make the update bigger; that scaling exists to keep its size steady. Missing: B = 0 makes the wrapped model start exactly as the pretrained one, and only one of A, B can be zero, since if both were zero neither would get a gradient.
 
 ## 6. Grading
 
