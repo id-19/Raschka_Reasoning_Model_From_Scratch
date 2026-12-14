@@ -1,0 +1,72 @@
+settings: quick=False track=True bf16=False micro_batch=2 epochs=2 lr=5e-05 eval_every=20 out=/Users/id19/Programming/AI_research/Raschka_Reasoning_Model_From_Scratch/LLM_from_scratch/Instruct/runs/gpt2
+Loading weights:   0%|          | 0/148 [00:00<?, ?it/s]Loading weights: 100%|██████████| 148/148 [00:00<00:00, 6965.33it/s]
+step 0/228: train loss 3.522, val loss 3.604
+
+instruction: What is the past tense of 'think'?
+expected:    The past tense of 'think' is 'thought'.
+model:       What is the past tense of 'think'?
+
+### Response:
+
+What is the past tense of 'think'?
+
+### Response:
+
+What is the past tense of 'think'?
+
+### Response:
+
+What is the past tense of 'think'?
+
+### Response:
+stopped by itself: False
+
+instruction: Classify each sentence as either declarative, interrogative, imperative, or exclamatory.
+input:       Please open the door.
+expected:    The classification of the sentence 'Please open the door.' is imperative.
+model:       Please open the door.
+
+### Response:
+
+Please open the door.
+
+### Response:
+
+Please open the door.
+
+### Response:
+
+Please open the door.
+
+### Response:
+
+Please open the door.
+
+### Response:
+
+Please open the
+stopped by itself: False
+step 20/228: train loss 1.540, val loss 1.544
+
+instruction: What is the past tense of 'think'?
+expected:    The past tense of 'think' is 'thought'.
+model:       The past tense of 'think' is 'think'.
+stopped by itself: True
+
+instruction: Classify each sentence as either declarative, interrogative, imperative, or exclamatory.
+input:       Please open the door.
+expected:    The classification of the sentence 'Please open the door.' is imperative.
+model:       The door is open.
+stopped by itself: True
+step 40/228: train loss 1.380, val loss 1.421
+
+instruction: What is the past tense of 'think'?
+expected:    The past tense of 'think' is 'thought'.
+model:       The past tense of 'think' is 'think about'.
+stopped by itself: True
+
+instruction: Classify each sentence as either declarative, interrogative, imperative, or exclamatory.
+input:       Please open the door.
+expected:    The classification of the sentence 'Please open the door.' is imperative.
+model:       The door is open.
+stopped by itself: True

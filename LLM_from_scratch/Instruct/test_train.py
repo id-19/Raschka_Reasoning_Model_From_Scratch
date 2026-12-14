@@ -369,6 +369,87 @@ def check_memorise(mod):
     return hist[-1]["val_loss"] < 0.1, f"expected loss below 0.1 on one batch, got {hist[-1]['val_loss']:.4f} from {hist[0]['val_loss']:.1f}"
 
 
+def padded_batch(gen, n=5, width=14):
+    """Examples of different lengths, right-padded as collate does (input 50256, target -100)."""
+    inputs = torch.randint(0, 100, (n, width), generator=gen)
+    targets = torch.randint(0, V, (n, width), generator=gen)
+    for i, length in enumerate([6, 11, 3, 9, 8][:n]):
+        inputs[i, length:] = 50256
+        targets[i, length:] = -100
+        targets[i, : length // 2] = -100  # prompt
+    return inputs, targets
+
+
+def no_dropout(model):
+    for m in model.modules():
+        if isinstance(m, nn.Dropout):
+            m.p = 0.0
+    return model
+
+
+def grads_of(mod, model, batch, micro_batch):
+    """The gradient one training step would use, captured by an optimizer that records instead of stepping."""
+    model.zero_grad()
+    out = {}
+
+    class Spy(torch.optim.AdamW):
+        def step(self, closure=None):
+            out.update({k: p.grad.clone() for k, p in model.named_parameters()})
+
+    real, mod.torch.optim.AdamW = mod.torch.optim.AdamW, Spy
+    try:
+        quiet_call(mod.train, model=model, train_loader=[batch], val_loader=[batch], device=torch.device("cpu"),
+                   epochs=1, lr=1e-3, eval_every=1000, out_dir=tempfile.mkdtemp(), micro_batch=micro_batch)
+    finally:
+        mod.torch.optim.AdamW = real
+    return out
+
+
+def check_accum_gradient(mod):
+    gen = torch.Generator().manual_seed(11)
+    batch = padded_batch(gen)
+    base = no_dropout(tiny(drop=0.0))
+    full = grads_of(mod, copy.deepcopy(base), batch, None)
+    bad = []
+    for m in (2, 1, 3):
+        acc = grads_of(mod, copy.deepcopy(base), batch, m)
+        wrong = [k for k in full if not torch.allclose(acc[k], full[k], rtol=1e-5, atol=1e-7)]
+        if wrong:
+            bad.append(f"micro_batch={m}: {len(wrong)} of {len(full)} gradients differ (e.g. {wrong[0]})")
+    return not bad, "expected the accumulated gradient = full-batch gradient (rtol 1e-5, atol 1e-7) at micro_batch 2, 1, 3; " + ("; ".join(bad) or f"all {len(full)} parameters match")
+
+
+def check_accum_history(mod):
+    gen = torch.Generator().manual_seed(12)
+    train_b = [padded_batch(gen) for _ in range(4)]
+    val_b = [padded_batch(gen)]
+    hists = []
+    for m in (None, 2):
+        model = no_dropout(tiny(drop=0.0))
+        out = Path(tempfile.mkdtemp())
+        hists.append(quiet_call(mod.train, model=model, train_loader=train_b, val_loader=val_b,
+                                device=torch.device("cpu"), epochs=2, lr=1e-3, eval_every=2, out_dir=out,
+                                micro_batch=m))
+    a, b = hists
+    same_steps = [r["step"] for r in a] == [r["step"] for r in b] and len(a) == 5
+    close = same_steps and all(torch.allclose(torch.tensor([r[k] for r in a]), torch.tensor([r[k] for r in b]), rtol=1e-4)
+                               for k in ("train_loss", "val_loss"))
+    return close, f"expected the same records (steps {[r['step'] for r in a]}) and losses within rtol 1e-4 with micro_batch=2 and None; steps equal: {same_steps}, close: {close}"
+
+
+def check_trim_padding(mod):
+    gen = torch.Generator().manual_seed(13)
+    inputs, targets = padded_batch(gen, n=3)  # longest example has 11 of 14 columns
+    model = no_dropout(tiny(drop=0.0)).eval()
+    full, n_full = mod.summed_loss(model, inputs, targets, torch.device("cpu"))
+    trimmed = mod.trim_padding(inputs, targets)
+    cut, n_cut = mod.summed_loss(model, *trimmed, torch.device("cpu"))
+    shorter = trimmed[0].shape[1] < inputs.shape[1]
+    all_pad = mod.trim_padding(torch.full((2, 5), 50256), torch.full((2, 5), -100)) is None
+    ok = shorter and n_full == n_cut and torch.allclose(full, cut, rtol=1e-6, atol=1e-6) and all_pad
+    return ok, f"expected the same summed loss and count after cutting trailing padding ({inputs.shape[1]} -> {trimmed[0].shape[1]} columns); {full.item():.5f} vs {cut.item():.5f}, counts {n_full}/{n_cut}, all-padding chunk gives None: {all_pad}"
+
+
 CHECKS = [
     ("1 loss: counted-target mean, no extra shift", check_loss),
     ("2 evaluate is batch-size invariant", check_batch_size_invariance),
@@ -383,6 +464,9 @@ CHECKS = [
     ("11 an interrupted save keeps the old best.pt (12)", check_interrupted_save),
     ("12 seeded runs repeat, val loss falls (13)", check_repeatable),
     ("13 can memorise one batch", check_memorise),
+    ("14 accumulated gradient = full-batch gradient (micro_batch)", check_accum_gradient),
+    ("15 train() with micro_batch=2 matches micro_batch=None", check_accum_history),
+    ("16 trimming trailing padding changes no loss", check_trim_padding),
 ]
 
 

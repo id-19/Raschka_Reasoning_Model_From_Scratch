@@ -146,15 +146,18 @@ class GPTModel(nn.Module):
 
 
 if __name__ == "__main__":
-    torch.manual_seed(123)
-    model = GPTModel(GPT_CONFIG_124M)
-    model.eval()
+    # torch.manual_seed(123)
+    # model = GPTModel(GPT_CONFIG_124M)
+    # model.eval()
 
-    idx = torch.randint(0, GPT_CONFIG_124M["vocab_size"], (2, 4))  # (batch, tokens)
-    logits = model(idx)
-    print("logits:", tuple(logits.shape))  # expect (2, 4, 50257)
+    # idx = torch.randint(0, GPT_CONFIG_124M["vocab_size"], (2, 4))  # (batch, tokens)
+    # logits = model(idx)
+    # print("logits:", tuple(logits.shape))  # expect (2, 4, 50257)
 
-    for p in model.parameters():
-        print(p.numel())
-    total = sum(p.numel() for p in model.parameters())
-    print(f"total params: {total:,}")  # expect 163,009,536
+    # for p in model.parameters():
+    #     print(p.numel())
+    # total = sum(p.numel() for p in model.parameters())
+    # print(f"total params: {total:,}")  # expect 163,009,536
+    g = GPTModel(GPT_CONFIG_124M)
+    for name,_ in g.named_parameters():
+        print(name)
