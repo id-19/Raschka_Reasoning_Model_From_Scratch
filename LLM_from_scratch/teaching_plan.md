@@ -1,5 +1,7 @@
 # Teaching plan: reread-free review sessions
 
+**Stopped 2026-12-15 after S2, at your request.** S3-S5 and the final check are dropped; next is Phase B of `pretrain_plan.md`. Session log: `llm_book_test_out.md`.
+
 Format of every session: pre-test (5 questions) -> Claude teaches what you are missing plus the crucial background of the section -> 3-4 check questions.
 Book = Raschka, Build a LLM From Scratch. PDF page = printed page + 22.
 
