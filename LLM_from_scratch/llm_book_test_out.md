@@ -2,8 +2,8 @@
 
 ## 0. Where you are (2026-12-14)
 
-- **Now (2026-12-15): Phase B, step 6 (your own model).** Phase A ended after S2 at your request (2026-12-15 01:42): S3-S5 and the final check are dropped. You want to start pretraining, find what you get wrong there, and decide what to revisit from that. Plan: `pretrain_plan.md`, Phase B.
-- Then: Phase B steps 7-10. The book has no final grade; the per-item grades stand.
+- **Now (2026-12-15): Phase B, step 6 (data pipeline), hybrid first.** Phase A ended after S2 at your request (2026-12-15 01:42): S3-S5 and the final check are dropped. At 01:45 you chose to go straight to the KDA + GQA hybrid; vanilla is now its all-softmax baseline in the same codebase. Plan: `pretrain_plan.md`, Phase B.
+- Then: Phase B steps 7-10 (model, Muon and loop, sampling, runs). The book has no final grade; the per-item grades stand.
 - Grades so far: items 1 and 2 Pass; items 3, 4, 5 and 7 Shaky (7 provisional); item 6 waived; item 8 Fail (first attempt); item 8 redo Fail (4 of 6 found; 2 off-syllabus bugs revealed), item 9 Shaky.
 - After the book: `pretrain_plan.md` Phases B-E (vanilla local run vs llama2.c, Muon, KDA + GQA hybrid, Colab/Modal, the exam).
 - Parked: the lean tracker (`Instruct/track_inside.py`, not yet run on GPT-2), the attention-sink comparison (`Instruct/sink_vs_paper.md`), the Colab bundle in Drive folder LLM_from_scratch_colab.
