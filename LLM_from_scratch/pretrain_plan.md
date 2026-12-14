@@ -8,15 +8,15 @@ Written by Claude, 2026-12-13, revised 2026-12-13, for you to review. Sequential
 
 Revised 2026-12-14: Phase C uses Muon + AdamW. Phase B stays AdamW, because the llama2.c reference it must match was trained with AdamW.
 
-## Phase A: Finish the book, revise, exercises (about 6 hours)
+## Phase A: Finish the book, revise, exercises (about 4 hours)
 
 Finish the remaining items first, robustly; the rereads come after.
 
 1. **Item 8 redo** (30 min, timeboxed): `Extras/train_extras_v2.py`, 6 planted bugs. You fix it yourself; running and debugging are allowed; Claude gives no answers or hints during the 30 minutes. Pass = `test_extras_v2.py` 7/7 and a correct schedule plot within 30 minutes, with a list of the bugs you fixed.
 2. **Item 9, LoRA** (45 min): as specified in the test-out file, applied to item 7, compared with full fine-tuning.
 3. **Concept questions 8-12** (30 min), closed book.
-4. **Reread the Shaky and Fail sections** (about 3 hours): appendix D; chapter 5, sections 5.1-5.5, then closed book write `generate` (temperature, top-k) and the loss-from-logits function; section 7.3; a skim of chapter 4 (LayerNorm, feed-forward, block layout, dropout places).
-5. **Final book grade** by Claude.
+4. **Teaching sessions instead of rereads** (about 1.5 hours, revised 2026-12-14 at your request): Claude teaches the Shaky and Fail sections in five short sessions (appendix D; 5.1-5.2; 5.3-5.5; 7.3; chapter 4's 4.2, 4.3, 4.5, 4.6). Each session: a 5-question pre-test, then Claude teaches what you missed plus the book's crucial background, then 3-4 check questions. Questions come partly from the companion book (`Test_Yourself_on_Sebastian_Raschka's_Bui.pdf`). Session list: `teaching_plan.md`.
+5. **Final check** (about 45 minutes, closed book): a 30-minute timed hand-write (transformer block forward, `generate` with temperature and top-k, the loss from logits; Claude asks for your names first and writes a behaviour-only check file), then a 15-minute quiz across the sessions, including companion-book questions and Q10 again. Pass = the checks pass within time and the quiz is right with at most one slip; then the book is done. Otherwise, re-teach only what was missed and repeat just that part.
 
 ## Phase B: Vanilla softmax LLM, pretrained properly, locally (8 GB M1, 5-10M parameters)
 
