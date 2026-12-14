@@ -26,6 +26,7 @@ Tiny check on the CPU (also writes lr_schedule_v2.png next to this file):
 """
 import math
 import sys
+import time
 from itertools import islice
 from pathlib import Path
 
@@ -75,11 +76,28 @@ def train_v2(model, train_loader, val_loader, device, epochs, peak_lr, eval_ever
         return total / count
 
     history, lrs = [], []
+    timing = {"seconds": 0.0, "tokens": 0, "steps": 0}
+
+    def sync():
+        if device.type == "cuda":
+            torch.cuda.synchronize()
+        elif device.type == "mps":
+            torch.mps.synchronize()
 
     def record(step):
         row = {"step": step, "train_loss": average_loss(train_sample), "val_loss": average_loss(val_loader)}
+        if timing["steps"] > 0 and timing["seconds"] > 0:
+            row["ms_per_step"] = 1000 * timing["seconds"] / timing["steps"]
+            row["tokens_per_s"] = timing["tokens"] / timing["seconds"]
+        else:
+            row["ms_per_step"] = None
+            row["tokens_per_s"] = None
+        timing.update(seconds=0.0, tokens=0, steps=0)
         history.append(row)
-        print(f"step {step}/{total_steps}: train loss {row['train_loss']:.3f}, val loss {row['val_loss']:.3f}")
+        line = f"step {step}/{total_steps}: train loss {row['train_loss']:.3f}, val loss {row['val_loss']:.3f}"
+        if row["ms_per_step"] is not None:
+            line += f", {row['ms_per_step']:.1f} ms/step, {row['tokens_per_s']:,.0f} tok/s"
+        print(line)
 
     record(0)
     model.train()
@@ -88,6 +106,8 @@ def train_v2(model, train_loader, val_loader, device, epochs, peak_lr, eval_ever
     for _ in range(epochs):
         for inputs, targets in train_loader:
             step += 1
+            sync()
+            t0 = time.perf_counter()
             optimizer.zero_grad()
             batch_count = torch.count_nonzero(targets.masked_fill(targets == -100, 0))
             for chunk_inputs, chunk_targets in zip(inputs.split(micro_batch), targets.split(micro_batch)):
@@ -109,6 +129,10 @@ def train_v2(model, train_loader, val_loader, device, epochs, peak_lr, eval_ever
             lrs.append(lr)
             scaler.step(optimizer)
             scaler.update()
+            sync()
+            timing["seconds"] += time.perf_counter() - t0
+            timing["tokens"] += inputs.numel()
+            timing["steps"] += 1
             if step % eval_every == 0 or step == total_steps:
                 record(step)
     return history, lrs
