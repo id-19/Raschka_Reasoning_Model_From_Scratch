@@ -1,4 +1,4 @@
-"""Checks for tokenizer.py. Run: uv run --no-sync python test_tokenizer.py"""
+"""Checks for tokenizer.py. Run: uv run --no-sync python -m tests.test_tokenizer"""
 
 import contextlib
 import io

@@ -1,4 +1,4 @@
-"""Checks for data_loader.py. Run: uv run --no-sync python test_data_loader.py"""
+"""Checks for data_loader.py. Run: uv run --no-sync python -m tests.test_data_loader"""
 
 import contextlib
 import io
