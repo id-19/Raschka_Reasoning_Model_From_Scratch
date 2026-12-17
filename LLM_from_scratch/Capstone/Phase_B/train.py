@@ -1,0 +1,360 @@
+"""Training loop for the Phase B models: Muon for the block matrices, AdamW for the rest.
+
+Run from Phase_B: uv run --no-sync python train.py --model hybrid --data fineweb --steps 60
+Add --resume to carry on from out_dir/latest.pt. Checks: uv run --no-sync python test_train.py
+"""
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import signal
+import threading
+import time
+from dataclasses import asdict, dataclass, replace
+from pathlib import Path
+
+import torch
+import torch.nn.functional as F
+
+from data_loader import DataLoader, prefetch
+from model import HYBRID, VANILLA, ModelConstructor
+from text_loader import TextLoader
+from tokenizer import MyTokenizer
+
+HERE = Path(__file__).resolve().parent
+FINEWEB = "datasets--HuggingFaceFW--fineweb-edu/snapshots/*/sample/10BT/000_00000.parquet"
+VAL_EVERY, MAX_CHARS, VAL_BATCHES = 100, 10**12, 16
+
+
+@dataclass
+class TrainConfig:
+    total_steps: int
+    peak_lr: float = 1e-3
+    min_lr_frac: float = 0.05
+    warmup_frac: float = 0.05
+    max_norm: float = 1.0
+    weight_decay: float = 0.1
+    micro_batch: int | None = None  # rows per forward pass; None = the whole batch
+    optimizer: str = "muon"  # "muon" or "adamw"
+    fp16: bool = False
+    eval_every: int = 200
+    log_every: int = 20
+    save_every: int = 200
+
+    def __post_init__(self):
+        if self.optimizer not in ("muon", "adamw"):
+            raise ValueError(f"optimizer must be 'muon' or 'adamw', got {self.optimizer!r}")
+        if self.total_steps < 2:
+            raise ValueError(f"total_steps must be at least 2, got {self.total_steps}")
+        if not 0 <= self.warmup_frac < 1:
+            raise ValueError(f"warmup_frac must be in [0, 1), got {self.warmup_frac}")
+        if not 0 <= self.min_lr_frac <= 1:
+            raise ValueError(f"min_lr_frac must be in [0, 1], got {self.min_lr_frac}")
+        if self.peak_lr <= 0 or self.max_norm <= 0 or self.weight_decay < 0:
+            raise ValueError("peak_lr and max_norm must be positive, weight_decay not negative")
+        if self.micro_batch is not None and self.micro_batch < 1:
+            raise ValueError(f"micro_batch must be at least 1, got {self.micro_batch}")
+        if min(self.eval_every, self.log_every, self.save_every) < 1:
+            raise ValueError("eval_every, log_every and save_every must be at least 1")
+
+
+def lr_factor(step: int, config: TrainConfig) -> float:
+    """Multiplier on peak_lr for step 1..total_steps: linear warmup, then half-cosine down to min_lr_frac."""
+    warmup = max(1, int(config.warmup_frac * config.total_steps))
+    if step <= warmup:
+        return step / warmup
+    progress = (step - warmup) / (config.total_steps - warmup)
+    return config.min_lr_frac + (1 - config.min_lr_frac) * 0.5 * (1 + math.cos(math.pi * progress))
+
+
+def make_optimizers(model, config: TrainConfig) -> list:
+    """Matrices (2-D weights inside model.blocks) get weight decay, and Muon if asked. All else: AdamW, no decay."""
+    in_blocks = {id(p) for p in model.blocks.parameters() if p.ndim == 2}
+    matrices = [p for p in model.parameters() if id(p) in in_blocks]  # parameters() lists a tied weight once
+    others = [p for p in model.parameters() if id(p) not in in_blocks]
+    adam = dict(lr=config.peak_lr, betas=(0.9, 0.95))
+    if config.optimizer == "muon":
+        muon = torch.optim.Muon(matrices, lr=config.peak_lr, weight_decay=config.weight_decay,
+                                momentum=0.95, adjust_lr_fn="match_rms_adamw")
+        return [muon, torch.optim.AdamW(others, weight_decay=0.0, **adam)]
+    groups = [{"params": matrices, "weight_decay": config.weight_decay}, {"params": others, "weight_decay": 0.0}]
+    return [torch.optim.AdamW(groups, **adam)]
+
+
+def train_step(model, optimizers, scaler, inputs, targets, config: TrainConfig, lr: float):
+    """One optimizer step on one batch. Returns (loss, grad norm before clipping, skipped)."""
+    for optimizer in optimizers:
+        for group in optimizer.param_groups:
+            group["lr"] = lr
+        optimizer.zero_grad(set_to_none=True)
+    count = targets.numel()  # the whole batch: every target counts, id 0 included
+    total = torch.zeros((), device=inputs.device)
+    for x, y in zip(inputs.split(config.micro_batch or len(inputs)), targets.split(config.micro_batch or len(inputs))):
+        with torch.autocast(inputs.device.type, dtype=torch.float16, enabled=config.fp16):
+            logits = model(x)
+        loss = F.cross_entropy(logits.float().reshape(-1, logits.size(-1)), y.reshape(-1), reduction="sum") / count
+        scaler.scale(loss).backward()
+        total += loss.detach()
+    for optimizer in optimizers:
+        scaler.unscale_(optimizer)
+    norm = float(torch.nn.utils.clip_grad_norm_(model.parameters(), config.max_norm))  # reads the device once
+    skipped = not math.isfinite(norm)
+    if skipped and not config.fp16:
+        raise FloatingPointError(f"the gradient norm is {norm} in fp32: the loss or a weight has gone bad")
+    if not skipped:  # the scaler would skip only the optimizer whose own gradients are bad: all or none
+        for optimizer in optimizers:
+            scaler.step(optimizer)
+    scaler.update()  # after a skip this lowers the loss scale
+    return float(total), norm, skipped
+
+
+@torch.no_grad()
+def evaluate(model, val_batches, fp16: bool) -> float:
+    """Mean loss per token over a fixed list of (inputs, targets) batches."""
+    device = next(model.parameters()).device
+    total, count = torch.zeros((), device=device), 0
+    model.eval()
+    try:
+        for inputs, targets in val_batches:
+            inputs, targets = inputs.to(device), targets.to(device)
+            with torch.autocast(device.type, dtype=torch.float16, enabled=fp16):
+                logits = model(inputs)
+            total += F.cross_entropy(logits.float().reshape(-1, logits.size(-1)), targets.reshape(-1), reduction="sum")
+            count += targets.numel()
+    finally:
+        model.train()
+    return float(total) / count
+
+
+def device_rng_state(device):
+    if device.type == "cuda":
+        return torch.cuda.get_rng_state(device)
+    return torch.mps.get_rng_state() if device.type == "mps" else None
+
+
+def set_device_rng_state(device, state):
+    if state is None:
+        return
+    if device.type == "cuda":
+        torch.cuda.set_rng_state(state, device)
+    elif device.type == "mps":
+        torch.mps.set_rng_state(state)
+
+
+def save_checkpoint(path, model, optimizers, scaler, step, config, data_settings, window=None):
+    """Write to a temporary file, then replace: a crash never leaves half a checkpoint."""
+    device = next(model.parameters()).device
+    state = {
+        "model": model.state_dict(), "optimizers": [o.state_dict() for o in optimizers],
+        "scaler": scaler.state_dict(), "step": step, "window": window,
+        "rng_cpu": torch.get_rng_state(), "rng_device": device_rng_state(device),
+        "model_config": asdict(model.config), "train_config": asdict(config), "data": dict(data_settings),
+    }
+    path = Path(path)
+    temporary = path.with_name(path.name + ".tmp")
+    torch.save(state, temporary)
+    os.replace(temporary, path)
+
+
+def load_checkpoint(path, model, optimizers, scaler, config, data_settings):
+    """Restore everything. Returns (step, window). Raises if the settings are not the saved ones."""
+    saved = torch.load(path, map_location="cpu", weights_only=True)
+    differing = []
+    for label, old, new in [("model", saved["model_config"], asdict(model.config)),
+                            ("train", saved["train_config"], asdict(config)), ("data", saved["data"], dict(data_settings))]:
+        differing += [f"{label} setting {k}: saved {old.get(k)!r}, now {new.get(k)!r}"
+                      for k in sorted(set(old) | set(new)) if old.get(k) != new.get(k)]
+    if differing:
+        raise ValueError("cannot resume, settings differ:\n  " + "\n  ".join(differing))
+    model.load_state_dict(saved["model"])
+    for optimizer, state in zip(optimizers, saved["optimizers"]):
+        optimizer.load_state_dict(state)
+    scaler.load_state_dict(saved["scaler"])
+    torch.set_rng_state(saved["rng_cpu"])
+    set_device_rng_state(next(model.parameters()).device, saved["rng_device"])
+    return saved["step"], saved["window"]
+
+
+def new_window() -> dict:
+    """Sums over the steps since the last log line."""
+    return dict(n=0, loss=0.0, loss_n=0, norm=0.0, norm_n=0, clipped=0, skipped=0, wait=0.0, work=0.0)
+
+
+def finite(x):
+    return x if x is not None and math.isfinite(x) else None
+
+
+def show(x, spec):
+    return "-" if x is None else format(x, spec)
+
+
+def train(model, train_loader, val_batches, config: TrainConfig, out_dir, data_settings, resume=False):
+    """Train until config.total_steps batches are consumed, skipped ones included. Returns the step reached."""
+    device = next(model.parameters()).device
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    latest, log_path = out_dir / "latest.pt", out_dir / "log.jsonl"
+    optimizers = make_optimizers(model, config)
+    scaler = torch.amp.GradScaler(device.type, enabled=config.fp16)
+    step, window = 0, new_window()
+    if resume:
+        step, window = load_checkpoint(latest, model, optimizers, scaler, config, data_settings)
+        kept = [line for line in log_path.read_text().splitlines(keepends=True) if json.loads(line)["step"] <= step]
+        log_path.write_text("".join(kept))  # lines after the checkpoint will be written again
+    elif latest.exists():
+        raise FileExistsError(f"{latest} exists: pass resume=True to carry on, or use another out_dir")
+    else:
+        log_path.write_text("")
+    model.train()
+    tokens_per_batch = train_loader.batch_size * train_loader.context_length
+
+    def report(step, lr=None, val_loss=None):
+        w, n = window, window["n"]
+        row = {"step": step}
+        if n:
+            row.update(
+                train_loss=finite(w["loss"] / w["loss_n"]) if w["loss_n"] else None, lr=lr,
+                grad_norm=w["norm"] / w["norm_n"] if w["norm_n"] else None, clipped=w["clipped"] / n,
+                loss_scale=scaler.get_scale(), skipped=w["skipped"], wait_ms=1000 * w["wait"] / n,
+                train_ms=1000 * w["work"] / n, tokens_per_s=n * tokens_per_batch / (w["wait"] + w["work"]),
+                tokens_seen=step * tokens_per_batch)
+        if val_loss is not None:
+            row["val_loss"] = val_loss
+        with open(log_path, "a") as f:
+            f.write(json.dumps(row) + "\n")
+        print(f"step {step}/{config.total_steps} | loss {show(row.get('train_loss'), '.3f')} | "
+              f"val {show(row.get('val_loss'), '.3f')} | lr {show(lr, '.2e')} | gnorm {show(row.get('grad_norm'), '.2f')} | "
+              f"clipped {show(row.get('clipped'), '.0%')} | scale {show(row.get('loss_scale'), 'g')} | "
+              f"skipped {row.get('skipped', '-')} | wait {show(row.get('wait_ms'), '.0f')} ms | "
+              f"step {show(row.get('train_ms'), '.0f')} ms | {show(row.get('tokens_per_s'), ',.0f')} tok/s | "
+              f"{show(row.get('tokens_seen'), ',')} tokens", flush=True)
+        window.clear()
+        window.update(new_window())
+
+    def save():
+        save_checkpoint(latest, model, optimizers, scaler, step, config, data_settings, window)
+
+    stop, in_step = [], False
+
+    def on_interrupt(signum, frame):  # finish the step, save, exit; a second Ctrl-C raises as usual
+        stop.append(True)
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+
+    previous = signal.signal(signal.SIGINT, on_interrupt) if threading.current_thread() is threading.main_thread() else None
+    batches = prefetch(train_loader.batches(start_batch=step))
+    try:
+        if not resume:
+            report(0, val_loss=evaluate(model, val_batches, config.fp16))
+        while step < config.total_steps and not stop:
+            start = time.perf_counter()
+            try:
+                inputs, targets = next(batches)
+            except StopIteration:
+                save()
+                raise RuntimeError(f"the data ended at step {step} of {config.total_steps}; checkpoint saved") from None
+            inputs, targets = inputs.to(device), targets.to(device)
+            got = time.perf_counter()
+            lr = config.peak_lr * lr_factor(step + 1, config)
+            in_step = True
+            loss, norm, skipped = train_step(model, optimizers, scaler, inputs, targets, config, lr)
+            in_step = False
+            done = time.perf_counter()
+            step += 1
+            window["n"] += 1
+            window["wait"] += got - start
+            window["work"] += done - got
+            if math.isfinite(loss):
+                window["loss"] += loss
+                window["loss_n"] += 1
+            if skipped:
+                window["skipped"] += 1
+            else:
+                window["norm"] += norm
+                window["norm_n"] += 1
+                window["clipped"] += norm > config.max_norm
+            if step % config.log_every == 0 or step % config.eval_every == 0 or step == config.total_steps:
+                val = evaluate(model, val_batches, config.fp16) if step % config.eval_every == 0 or step == config.total_steps else None
+                report(step, lr, val)
+            if step % config.save_every == 0:
+                save()
+        save()
+        if stop:
+            print(f"interrupted at step {step}: checkpoint saved, run again with --resume", flush=True)
+    except KeyboardInterrupt:
+        if in_step:  # the weights may be half updated: keep the last good checkpoint
+            print(f"interrupted inside step {step + 1}: latest.pt is from the last save", flush=True)
+        else:
+            save()
+            print(f"interrupted at step {step}: checkpoint saved, run again with --resume", flush=True)
+    finally:
+        batches.close()
+        if previous is not None:
+            signal.signal(signal.SIGINT, previous)
+    return step
+
+
+def build_data(data: str, tokenizer, batch: int, context: int, seed: int):
+    """Returns (train loader, validation batches, data settings)."""
+    local = next((Path.home() / ".cache/huggingface/hub").glob(FINEWEB), None)
+    remote_fineweb = ("HuggingFaceFW/fineweb-edu", "sample-10BT")
+    names = ["roneneldan/TinyStories"] if data != "fineweb" else []
+    if data != "tinystories" and local is None:
+        names.append(remote_fineweb)
+    paths = [str(local)] if data != "tinystories" and local is not None else []
+    text_loader = TextLoader(names, paths)
+    per_piece = 20 if data == "fineweb" and local is not None else 200
+    # A retrained tokenizer gives the same text other ids, so old batches and checkpoints must not be reused.
+    tokenizer_hash = hashlib.sha256(json.dumps(tokenizer.vocab).encode()).hexdigest()[:8]
+    settings = dict(data=data, tokenizer=tokenizer_hash, batch=batch, context=context, per_piece=per_piece, seed=seed, val_every=VAL_EVERY,
+                    shuffle_blocks=1000, max_chars=MAX_CHARS, fineweb_local=bool(paths))
+    train_loader = DataLoader(text_loader, tokenizer, batch, context, MAX_CHARS, split="train", val_every=VAL_EVERY,
+                              shuffle_blocks=1000, per_piece=per_piece, seed=seed)
+    cache = HERE / "runs" / f"val_{data}_{batch}x{context}_{tokenizer_hash}.pt"  # the same for both models and every resume
+    if cache.exists():
+        val_batches = torch.load(cache, weights_only=True)
+    else:
+        val_loader = DataLoader(text_loader, tokenizer, batch, context, MAX_CHARS, split="val", val_every=VAL_EVERY,
+                                shuffle_blocks=1, per_piece=1000, seed=1)  # only 1 document in 100 is val
+        val_batches = []
+        for pair in val_loader.batches():
+            val_batches.append(pair)
+            if len(val_batches) == VAL_BATCHES:
+                break
+        cache.parent.mkdir(exist_ok=True)
+        torch.save(val_batches, cache)
+    return train_loader, val_batches, settings
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--model", choices=["hybrid", "vanilla"], required=True)
+    parser.add_argument("--data", choices=["tinystories", "fineweb", "both"], required=True)
+    parser.add_argument("--steps", type=int, required=True)
+    parser.add_argument("--batch", type=int, default=8)
+    parser.add_argument("--context", type=int, default=256)
+    parser.add_argument("--peak-lr", type=float, default=1e-3)
+    parser.add_argument("--optimizer", choices=["muon", "adamw"], default="muon")
+    parser.add_argument("--micro-batch", type=int, default=None)
+    parser.add_argument("--fp16", action="store_true")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--out", default=None)
+    parser.add_argument("--resume", action="store_true")
+    args = parser.parse_args()
+
+    out = Path(args.out) if args.out else HERE / "runs" / f"{args.model}_{args.data}_s{args.seed}"
+    if (out / "latest.pt").exists() and not args.resume:
+        raise SystemExit(f"{out / 'latest.pt'} exists: add --resume to carry on, or choose another --out")
+    config = TrainConfig(total_steps=args.steps, peak_lr=args.peak_lr, optimizer=args.optimizer,
+                         micro_batch=args.micro_batch, fp16=args.fp16)
+    device = torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
+    tokenizer = MyTokenizer.load(HERE / "tokenizer.json")
+    model_config = replace(HYBRID if args.model == "hybrid" else VANILLA, context_length=args.context)
+    if len(tokenizer.vocab) != model_config.vocab_size:
+        raise SystemExit(f"tokenizer has {len(tokenizer.vocab)} tokens, the model {model_config.vocab_size}")
+    torch.manual_seed(args.seed)
+    model = ModelConstructor(model_config).to(device)
+    train_loader, val_batches, settings = build_data(args.data, tokenizer, args.batch, args.context, args.seed)
+    print(f"{args.model}, {args.data}, {model.num_params():,} parameters, {device}, {config.optimizer}", flush=True)
+    train(model, train_loader, val_batches, config, out, settings, resume=args.resume)
