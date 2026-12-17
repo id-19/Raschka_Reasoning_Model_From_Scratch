@@ -221,6 +221,26 @@ def prefetch_passes_errors_on():
         return
     raise AssertionError("the error was swallowed")
 
+def incomplete_last_batch_is_dropped():
+    for docs_count in [1,4,16,64,128]:
+        # print("docs_count:", docs_count)
+        docs = make_documents(count=docs_count)
+        for batch_size in [1,4,16,64,128]:
+            # print("bsize=", batch_size)
+            for cl in [1,4,16,64,128]:
+                # Test
+                ld = loader(texts=docs, batch_size=batch_size, context_length=cl)
+                num_batches = 0
+                for id, batch in enumerate(ld.batches()):
+                    # print(batch[0].shape)
+                    num_batches += 1
+                    assert batch[0].shape == torch.Size((batch_size,cl)) and batch[1].shape == torch.Size((batch_size,cl)),\
+                    f"Got batches of the wrong shape at batch {id}, shape wanted: ({batch_size}, {cl}). Shape we got for inputs: {batch[0].shape}"
+                # Get number of tokens
+                n_tokens = sum(len(TOK.tokenize(i, end_of_doc=True)) for i in docs)
+                n_batches = (n_tokens-1) // (batch_size * cl)
+                assert n_batches == num_batches, f"The correct number of batches was not returned! Wanted: {n_batches}, Got: {num_batches}"
+
 
 CHECKS = [
     shapes_and_dtype,
@@ -238,6 +258,7 @@ CHECKS = [
     prefetch_changes_nothing_but_the_timing,
     prefetch_loads_ahead_and_stops_when_told,
     prefetch_passes_errors_on,
+    incomplete_last_batch_is_dropped
 ]
 
 if __name__ == "__main__":
