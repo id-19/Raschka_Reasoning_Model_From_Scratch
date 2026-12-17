@@ -12,9 +12,9 @@ Revised 2026-12-15, at your request: Phase A ended after teaching session S2, an
 
 Revised 2026-12-16, at your request: Claude builds the Phase B model (step 7) and the training loop (step 8, starting from your train_v2, with PyTorch's own Muon). The exam is unchanged.
 
-Revised 2026-12-17, at your request: Phase B ends by Sunday 2026-12-20. You write the training step, optimizer setup, learning-rate schedule and sampling in the real files; PyTorch's own Muon and AdamW are used; a 5-10M proof run on the Mac comes first, then a ~124M vanilla model is trained on Colab or Modal. A fast KDA kernel is optional, afterwards. Details: `Capstone/Phase_B/LEARNING_PLAN.md`.
+Revised 2026-12-17, at your request: Phase B ends by Sunday 2026-12-20. You write the training step, optimizer setup, learning-rate schedule and sampling in the real files; PyTorch's own Muon and AdamW are used; a 5-10M proof run on the Mac comes first, then a ~124M vanilla model is trained on free Colab. A fast KDA kernel is optional, afterwards. Details: `Capstone/Phase_B/LEARNING_PLAN.md`.
 
-Also 2026-12-17, at your request: Phases B and C are mostly merged. The pipeline for every model is now your Mac (small proof run), then Colab, then Modal. Phase B ends with the ~124M vanilla run. Phase C is optimization (speed of the loop, KDA on NVIDIA cards, more than one GPU only if needed) and one bigger run, up to about 0.5B parameters. Its size and token count are set after the speed test, so that enough of the 20-30k rupees is left for the reasoning model. This replaces steps 11 to 14 where they differ.
+Also 2026-12-17, at your request: Phases B and C are mostly merged. Both run on free compute (Colab first) after a small proof run on your Mac. Targets: 124M vanilla and hybrid to a FineWeb validation loss of 3.28 or lower, then a 350M hybrid to 2.92 or lower if the speed test shows it is feasible. The 20-30k rupees are kept for the reasoning model. This replaces steps 11 to 14 where they differ.
 
 ## Phase A: Finish the book, revise, exercises (about 4 hours)
 
