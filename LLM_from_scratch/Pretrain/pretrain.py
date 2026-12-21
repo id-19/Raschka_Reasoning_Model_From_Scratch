@@ -5,7 +5,7 @@ Hand-written (you): calc_loss_batch below, and generate in gen_step1_greedy.py .
 
 Part 2 (the training + eval loop) is a bug hunt: ask Claude for that file once these pass.
 
-Spec (from llm_book_test_out.md, item 4):
+Spec (from book_phase/llm_book_test_out.md, item 4):
 - calc_loss_batch: cross-entropy over every position, with the shift done here.
   The batch is (B, L+1) token ids: one slice of L+1 consecutive tokens per row
   (your item 1 layout). Return a scalar tensor that can be backpropagated.

@@ -3,7 +3,7 @@
 AI-written: imports, the config dict, class/method signatures, the spec comments, and __main__.
 Hand-written (you): everything marked TODO.
 
-Spec (from llm_book_test_out.md, item 3):
+Spec (from book_phase/llm_book_test_out.md, item 3):
 - LayerNorm (scale + shift, eps, biased variance).
 - GELU (tanh approximation).
 - FeedForward with 4x expansion.

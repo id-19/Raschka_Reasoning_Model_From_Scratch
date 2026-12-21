@@ -3,7 +3,7 @@
 This file runs, and the loss goes down. It also has planted bugs, mostly silent ones.
 You aren't told how many.
 
-Rules (from llm_book_test_out.md):
+Rules (from book_phase/llm_book_test_out.md):
 1. Read it first. Write down every suspected bug (line number and why) before running anything.
 2. Then run and debug. Note which bugs you found only by running.
 
