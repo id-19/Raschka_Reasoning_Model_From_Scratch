@@ -1,12 +1,15 @@
 """Checks for model.py. Run: uv run --no-sync python -m tests.test_model"""
 
 import math
+from dataclasses import asdict
 
 import torch
 import torch.nn.functional as F
 
 import model as model_module
-from kda_kernels import recurrent_kda
+from kda_kernels import IMPLS, chunk_kda, get_kda_impl, recurrent_kda, set_kda_impl
+from kda_kernels.kda_impls import _chunk_kda_split_body, chunk_kda_split, decayed_grams_split
+from kda_kernels.kda_ops import decayed_grams
 from model import GQA, HYBRID, KDA, VANILLA, ModelConfig, ModelConstructor, OutputGate, RMSNorm, rope
 
 torch.manual_seed(0)
@@ -252,6 +255,149 @@ def fp16_autocast_on_mps_is_finite_and_close_to_fp32():
             assert cos > 0.95, f"{config.layout} {name} cosine {cos:.3f}"
 
 
+def run_kda_layer(layer, x, impl, autocast_dtype=None):
+    """Output, input gradient and parameter gradients of one KDA layer under the given impl (restored afterwards)."""
+    set_kda_impl(impl)
+    try:
+        layer.zero_grad()
+        xi = x.clone().requires_grad_()
+        with torch.autocast("cpu", dtype=autocast_dtype, enabled=autocast_dtype is not None):
+            out = layer(xi)
+        (out.float() * torch.linspace(-1, 1, out.numel()).view_as(out)).sum().backward()
+        return out.detach().float(), xi.grad, [p.grad.clone() for p in layer.parameters()]
+    finally:
+        set_kda_impl("plain")
+
+
+def kda_inputs(B, H, T, D, dtype, seed=1):
+    torch.manual_seed(seed)
+    unit = lambda t: F.normalize(t, dim=-1)
+    q, k = unit(torch.randn(B, H, T, D, dtype=torch.float64)), unit(torch.randn(B, H, T, D, dtype=torch.float64))
+    v = torch.randn(B, H, T, D, dtype=torch.float64)
+    g = F.logsigmoid(torch.randn(B, H, T, D, dtype=torch.float64) + 2)
+    beta = torch.sigmoid(torch.randn(B, H, T, dtype=torch.float64))
+    return [x.to(dtype).requires_grad_() for x in (q, k, v, g, beta)]
+
+
+def kda_impl_is_not_a_saved_setting():
+    assert get_kda_impl() == "plain" and IMPLS == ("plain", "split", "fla", "fla-fp32")
+    assert not any("impl" in key for key in asdict(HYBRID))
+    try:
+        set_kda_impl("nonsense")
+    except ValueError:
+        return
+    raise AssertionError("an unknown impl was accepted")
+
+
+def split_equals_plain_in_fp32_without_autocast():
+    for T in (16, 21, 7):
+        layer = KDA(SMALL_HYBRID)
+        randomise(layer)
+        x = torch.randn(2, T, 32)
+        (o1, gx1, gp1), (o2, gx2, gp2) = (run_kda_layer(layer, x, impl) for impl in ("plain", "split"))
+        assert torch.equal(o1, o2) and torch.equal(gx1, gx2), f"T={T}"
+        assert all(torch.equal(a, b) for a, b in zip(gp1, gp2)), f"T={T} parameter grads"
+    # The new code path itself (not chunk_kda's shortcut) does the same operations: bit for bit, values and gradients.
+    for dtype in (torch.float32, torch.float64):
+        results = []
+        for fn in (lambda *a, **kw: chunk_kda(*a, **kw), lambda *a, **kw: _chunk_kda_split_body(*a, initial_state=None, inverse="doubling", lowp=dtype, **kw)):
+            xs = kda_inputs(2, 3, 21, 8, dtype)
+            o = fn(*xs, scale=1.0, chunk_size=8)[0]
+            (o * torch.linspace(-1, 1, o.numel(), dtype=dtype).view_as(o)).sum().backward()
+            results.append((o.detach(), [x.grad for x in xs]))
+        assert torch.equal(results[0][0], results[1][0]), dtype
+        assert all(torch.equal(a, b) for a, b in zip(results[0][1], results[1][1])), dtype
+
+
+def split_grams_backward_is_correct():
+    torch.manual_seed(0)
+    q, k = (F.normalize(torch.randn(2, 3, 8, 5, dtype=torch.float64), dim=-1).requires_grad_() for _ in range(2))
+    c = (-torch.rand(2, 3, 8, 5, dtype=torch.float64).cumsum(-2)).requires_grad_()  # a cumulative log decay: non-increasing
+    for lowp in (None, torch.float64):
+        assert torch.autograd.gradcheck(lambda q, k, c: decayed_grams_split(q, k, c, lowp), (q, k, c)), lowp
+    # fp32 with no lowp: the same as kda_ops.decayed_grams, values and gradients
+    out = []
+    for fn in (decayed_grams, decayed_grams_split):
+        a, b, d = (x.detach().float().requires_grad_() for x in (q, k, c))
+        M, P = fn(a, b, d)
+        ((M * 1.5).sum() + (P * torch.linspace(-1, 1, P.numel()).view_as(P)).sum()).backward()
+        out.append((M, P, a.grad, b.grad, d.grad))
+    assert all(torch.equal(x, y) for x, y in zip(*out))
+    # with fp16 or bf16 matmuls for P: close to fp32, M untouched
+    for lowp, tol in ((torch.float16, 3e-3), (torch.bfloat16, 3e-2)):
+        got = []
+        for fn in (lambda a, b, d: decayed_grams_split(a, b, d), lambda a, b, d: decayed_grams_split(a, b, d, lowp)):
+            a, b, d = (x.detach().float().requires_grad_() for x in (q, k, c))
+            M, P = fn(a, b, d)
+            ((M * 1.5).sum() + (P * torch.linspace(-1, 1, P.numel()).view_as(P)).sum()).backward()
+            got.append((M, P, a.grad, b.grad, d.grad))
+        assert torch.equal(got[0][0], got[1][0])
+        for x, y in zip(got[0][1:], got[1][1:]):
+            assert (x - y).abs().max() < tol * max(1.0, x.abs().max().item()), (lowp, (x - y).abs().max())
+
+
+def split_under_autocast_is_close_to_plain():
+    for lowp, tol in ((torch.float16, 5e-3), (torch.bfloat16, 5e-2)):
+        xs = {impl: kda_inputs(2, 4, 40, 16, torch.float32) for impl in ("plain", "split")}
+        res = {}
+        for impl, fn in (("plain", chunk_kda), ("split", lambda *a, **kw: chunk_kda_split(*a, lowp=lowp, **kw))):
+            o = fn(*xs[impl], scale=1.0, chunk_size=8)[0]
+            (o * torch.linspace(-1, 1, o.numel()).view_as(o)).sum().backward()
+            res[impl] = (o.detach(), [x.grad for x in xs[impl]])
+        assert not torch.equal(res["plain"][0], res["split"][0]), "lowp did nothing"
+        assert (res["plain"][0] - res["split"][0]).abs().max() < tol
+        for a, b in zip(res["plain"][1], res["split"][1]):
+            assert (a - b).abs().max() < 10 * tol * max(1.0, a.abs().max().item()), (lowp, (a - b).abs().max())
+    # through the layer: CPU autocast (bfloat16) gives split a lower-precision P; the rest of the layer is unchanged
+    layer = KDA(SMALL_HYBRID)
+    randomise(layer)
+    x = torch.randn(2, 30, 32)
+    (o1, gx1, _), (o2, gx2, _) = (run_kda_layer(layer, x, impl, torch.bfloat16) for impl in ("plain", "split"))
+    assert (o1 - o2).abs().max() > 0 and torch.allclose(o1, o2, atol=0.05, rtol=0.05), (o1 - o2).abs().max()
+    assert torch.allclose(gx1, gx2, atol=0.1, rtol=0.1), (gx1 - gx2).abs().max()
+
+
+def fla_impl_gives_a_clear_error_without_cuda():
+    if torch.cuda.is_available():
+        return  # on a GPU machine the library path is for kda_kernel_test.py to judge
+    for name in ("fla", "fla-fp32"):
+        try:
+            set_kda_impl(name)
+        except RuntimeError as e:
+            assert "CUDA" in str(e) and "plain" in str(e), e
+        else:
+            raise AssertionError(f"{name} was accepted without CUDA")
+        assert get_kda_impl() == "plain"
+    # past the CUDA check, a missing library is a RuntimeError too, not a bare ImportError
+    try:
+        import fla  # noqa: F401
+        return
+    except ImportError:
+        pass
+    from kda_kernels import kda_impls
+    real = torch.cuda.is_available
+    torch.cuda.is_available = lambda: True
+    try:
+        kda_impls._require_fla(None)
+    except RuntimeError as e:
+        assert "flash-linear-attention" in str(e), e
+    else:
+        raise AssertionError("a missing library was accepted")
+    finally:
+        torch.cuda.is_available = real
+    # the layer itself fails the same way if the switch was bypassed
+    layer = KDA(SMALL_HYBRID)
+    kda_impls._state["impl"] = "fla"
+    try:
+        layer(torch.randn(1, 8, 32))
+    except RuntimeError as e:
+        assert "CUDA" in str(e), e
+    else:
+        raise AssertionError("the layer ran the fla path on a CPU")
+    finally:
+        kda_impls._state["impl"] = "plain"
+
+
 CHECKS = [
     output_shape_for_both_configs,
     block_order_follows_the_layout,
@@ -267,6 +413,11 @@ CHECKS = [
     every_parameter_gets_a_finite_nonzero_gradient,
     rmsnorm_in_fp16_survives_a_large_value,
     residual_projections_are_scaled_down,
+    kda_impl_is_not_a_saved_setting,
+    split_equals_plain_in_fp32_without_autocast,
+    split_grams_backward_is_correct,
+    split_under_autocast_is_close_to_plain,
+    fla_impl_gives_a_clear_error_without_cuda,
 ]
 if HAS_MPS:
     CHECKS += [cpu_and_mps_logits_agree, fp16_autocast_on_mps_is_finite_and_close_to_fp32]
