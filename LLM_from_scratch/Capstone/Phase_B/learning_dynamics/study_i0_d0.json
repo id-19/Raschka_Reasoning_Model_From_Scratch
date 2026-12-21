@@ -1,0 +1,50 @@
+{
+ "out": "runs/dynamics_i0_d0",
+ "model": {
+  "type": "vanilla"
+ },
+ "tokenizer": "tokenizer.json",
+ "skip": "learning_dynamics.split:is_reserved",
+ "data": [
+  {
+   "source": "/content/tinystories/data/train-*.parquet",
+   "weight": 1.0
+  }
+ ],
+ "pretrain": {
+  "steps": 19532,
+  "batch": 32,
+  "context": 256,
+  "peak_lr": 0.003,
+  "fp16": true,
+  "seed": 0,
+  "data_seed": 0,
+  "eval_every": 200,
+  "save_every": 200,
+  "keep_tokens": [
+   1000000,
+   2000000,
+   4000000,
+   8000000,
+   10000000,
+   16000000,
+   20000000,
+   30000000,
+   32000000,
+   40000000,
+   50000000,
+   60000000,
+   64000000,
+   70000000,
+   80000000,
+   90000000,
+   100000000,
+   110000000,
+   120000000,
+   128000000,
+   130000000,
+   140000000,
+   150000000
+  ]
+ }
+}
