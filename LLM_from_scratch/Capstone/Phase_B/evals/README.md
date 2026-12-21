@@ -5,7 +5,7 @@ Method follows the TinyStories paper (Eldan & Li 2023): the model continues the 
 story, and a stronger model grades the continuation. Graders never see which checkpoint wrote what.
 
 ## Files
-- `prompts.py` -> `prompts.json`: 50 beginnings cut from TinyStories validation stories (never training), at a sentence end 30-45% in, seed 0. ftfy repairs mojibake (installed).
+- `prompts.py` -> `prompts.json`: 50 beginnings cut from TinyStories validation stories (never training), at a sentence end 30-45% in, seed 0. ftfy repairs mojibake (installed). About 30% of validation stories also occur in train, so candidates whose normalised full text, or normalised first 200 chars, match any train story (8-byte hashes) are skipped.
 - `complete.py`: one completion per checkpoint per prompt (temperature 0.8, top-k 50, seed = prompt id, 200 new tokens, stops at end of document). Works for any checkpoint `generate.load_checkpoint` loads; refuses a tokenizer whose hash differs from the one saved in the checkpoint.
 - `blind.py`: shuffles all items, writes `blind/batch_N.txt` (~25 items, "ITEM <id>"), `blind/RUBRIC.md`, `blind/key.json` (id -> checkpoint; never give to graders).
 - `unblind.py`: joins grades with the key; mean and standard error per score per checkpoint, flag rate, number graded, grader agreement.
