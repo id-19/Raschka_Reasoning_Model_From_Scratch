@@ -25,7 +25,7 @@ Costs are estimates, not measurements. Nothing here is a result yet.
 | 5 | fp16 vs fp32 | none | dropped | none | dropped |
 | 6 | Tokenizer vocab size | 40M | later | not estimated | moved |
 | 7 | SFT steps vs forgetting | 7.7M | 3 | no extra runs | planned |
-| 9 | Pretrain vs SFT budget split | 7.7M | 3, after lever 4 | not estimated | planned |
+| 9 | Pretrain vs SFT budget split | 7.7M | replaced by the forgetting ratio (SFT tokens at which plain-story validation loss has risen by a fixed amount, divided by pretraining tokens) | not estimated | replaced |
 
 ## 1. Data
 
@@ -142,7 +142,9 @@ Decide on purpose:
 - One SFT run, scored every few steps, gives the whole curve. Instruction-following goes up, plain-story loss goes up. No extra runs.
 - Later: layer-wise SFT learning rate. Same, later layers higher, reversed. Matched average, 3 seeds.
 
-## 9. Pretraining vs SFT budget split (priority 3, after lever 4)
+## 9. Pretraining vs SFT budget split (replaced by the forgetting ratio)
+
+Replaced by the forgetting ratio: the SFT tokens at which plain-story validation loss has risen by a fixed amount, divided by the pretraining tokens. Measured by SFT from the 10M, 40M and 160M-token models (each decayed).
 
 - Splits: 99/1 down to 50/50.
 - With WSD, branch decays at 25/50/75/100% of one run, then SFT each.
@@ -162,13 +164,17 @@ Decide on purpose:
 
 ## Run order
 
-1. A: sandbox seeds (laptop).
-2. B: lr x warmup with WSD, plus the AdamW sweep (GPU).
-3. Mixer ladder.
-4. SFT curve.
-5. Budget split.
-6. Learning-dynamics study at the chosen lr.
-7. 40M: hybrid ratio, vocab size, lr re-check.
+1. Seed grid, 300k (laptop): starting weights vs which stories vs story order.
+2. Learning rate, short: Muon 1e-3, 2e-3, 4e-3 at 2% warm-up, 4e-3 at 10%, AdamW 1e-3 and 3e-3.
+3. The winner with seeds 1 and 2: the noise at 7.7M.
+4. Vocabulary size (4k against a smaller and a larger one, compared in bits per character) and hybrid vs vanilla, at 7.7M: the first point of each scaling trend; 40M gives the second.
+5. Learning-dynamics study, one run; more seeds only if a claim needs them.
+6. Forgetting curve: SFT from the 10M, 40M and 160M-token models (each decayed).
+7. 40M: the second point of vocabulary size and hybrid vs vanilla, the same forgetting curve, deliberate data order, GDN vs KDA, learning-rate re-check.
+
+Dropped at 7.7M: raw vs cleaned, budget split, mixer ladder (GDN vs KDA moves to 40M).
+
+A choice wins only if it beats the alternative by more than twice the seed-to-seed spread. The study comes before the forgetting curve because the curve starts from the study's checkpoints.
 
 ## Predictions
 

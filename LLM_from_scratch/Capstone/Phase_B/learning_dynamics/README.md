@@ -11,7 +11,10 @@ load and sample, `plot_run.py` supplies the colours. Commands run from `Phase_B`
 One model type (vanilla 7.7M, TinyStories, about 160M tokens) is trained with checkpoints kept on a log scale (1M, 2M, 4M ...
 128M tokens, and every 10M), then every checkpoint is scored afterwards.
 
-## Three runs: init seed and data seed
+## One run first, two optional: init seed and data seed
+
+The study is ONE run first (`study_i0_d0.json`); the other two files are optional, for when a claim needs the seed noise. All three use
+the WSD schedule (`"schedule": "wsd", "decay_frac": 0.2`), so the end of the run is decayed.
 
 `seed` sets the starting weights; the optional `data_seed` (in the settings, default: the same as `seed`) sets the order of the
 training data. Both are saved in the checkpoint, so a resume with either changed is refused. The three runs:
@@ -22,8 +25,19 @@ training data. Both are saved in the checkpoint, so a resume with either changed
 | `study_i0_d1.json` | 0 | 1 |
 | `study_i1_d0.json` | 1 | 0 |
 
-Run 1 vs run 2 (same starting weights, other data order) isolates the effect of the data order. Run 1 vs run 3 (other starting
+If the other runs are made: run 1 vs run 2 (same starting weights, other data order) isolates the effect of the data order. Run 1 vs run 3 (other starting
 weights, same data order) isolates the effect of the initial weights. `plot.py` shows the mean, the min-max band and every run.
+
+## Decay branches
+
+The 8M and 32M checkpoints are taken at peak learning rate, so they are not finished models. `branch_decay.py` continues one from its
+checkpoint (model, optimizers, scaler, random state, data position) on the same data with a linear decay to `min_lr_frac` x peak over
+25% more steps: 1,221 steps (10.0M tokens) from the 8M one, 4,882 steps (40.0M tokens) from the 32M one. The checkpoint is only read.
+SFT starts from these branches and from the end of the study (already decayed).
+
+```
+uv run --no-sync python -m learning_dynamics.branch_decay --settings learning_dynamics/study_i0_d0.json --checkpoint runs/dynamics_i0_d0/pretrain/step_000977.pt --out runs/dynamics_i0_d0_branch_8M
+```
 
 ## Data
 
@@ -31,7 +45,18 @@ weights, same data order) isolates the effect of the initial weights. `plot.py` 
 is reserved if bytes 8-16 of sha256(text), mod 100, are below 19: the rule needs only the text, so it is the same in any
 order, on any machine, and is independent of the existing validation rule (`data_loader.is_val`, 1 story in 100). Validation
 is that existing rule: those stories are never trained on. The study trains on the rest, through `skip` in the settings.
-No text cleaning is done here.
+
+The study trains on deduplicated, cleaned text (see `data_check/REPORT.md`): `data_check/dedup_files.py` writes the
+four train files again with only the first copy of each exact duplicate (text unchanged), `transform` is
+`data_check.hooks:clean` (`clean_story`), and `skip` is `data_check.hooks:drop_bad_or_reserved`: it drops the reserved stories and
+the ones `keep_story` rejects. The validation rule and the reserved rule look at the RAW text, so they pick the same stories
+as for raw data. Cleaning changes about a third of the stories, so a rule that saw the cleaned text would reserve different
+ones (2,315 of the 3,774 reserved stories in the first 20,000 differed); `drop_bad_or_reserved.on_raw = True` makes
+`data_loader.py` and `score.py` give it the raw text. `score.py` needs `--skip data_check.hooks:drop_bad_or_reserved --transform data_check.hooks:clean`
+(the notebook passes them).
+
+**Peak learning rate: not final.** `peak_lr` in the three `study_*.json` files (0.003) is a placeholder. Set it in all three from the
+learning-rate sweep (`ablations/`) before starting the study.
 
 ## What each measure tests (`measures.py`; all are small functions)
 

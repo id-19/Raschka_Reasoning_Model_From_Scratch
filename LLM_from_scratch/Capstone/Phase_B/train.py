@@ -187,8 +187,11 @@ def save_checkpoint(path: str | Path, model: ModelConstructor, optimizers: list[
     os.replace(temporary, path)
 
 
-def load_checkpoint(path: str | Path, model: ModelConstructor, optimizers: list[torch.optim.Optimizer], scaler: torch.amp.GradScaler, config: TrainConfig, data_settings: dict) -> tuple[int, dict]:
-    """Restore everything. Returns (step, window). Raises if the settings are not the saved ones."""
+def load_checkpoint(path: str | Path, model: ModelConstructor, optimizers: list[torch.optim.Optimizer], scaler: torch.amp.GradScaler, config: TrainConfig, data_settings: dict, may_differ: tuple[str, ...] = ()) -> tuple[int, dict]:
+    """Restore everything. Returns (step, window). Raises if the settings are not the saved ones.
+
+    may_differ: train settings allowed to differ (only learning_dynamics/branch_decay.py uses it); the others must match.
+    """
     saved = torch.load(path, map_location="cpu", weights_only=True)
     differing = []
     missing_is_false = {"tinystories_local": False}  # checkpoints from before --local-data do not have it
@@ -196,7 +199,7 @@ def load_checkpoint(path: str | Path, model: ModelConstructor, optimizers: list[
     for label, old, new in [("model", saved["model_config"], asdict(model.config)),
                             ("train", {**old_schedule, **saved["train_config"]}, asdict(config)), ("data", {**missing_is_false, **saved["data"]}, {**missing_is_false, **data_settings})]:
         differing += [f"{label} setting {k}: saved {old.get(k)!r}, now {new.get(k)!r}"
-                      for k in sorted(set(old) | set(new)) if old.get(k) != new.get(k)]
+                      for k in sorted(set(old) | set(new)) if old.get(k) != new.get(k) and not (label == "train" and k in may_differ)]
     if differing:
         raise ValueError("cannot resume, settings differ:\n  " + "\n  ".join(differing))
     model.load_state_dict(saved["model"])
@@ -244,8 +247,11 @@ def show(x: float | None, spec: str) -> str:
     return "-" if x is None else format(x, spec)
 
 
-def train(model: ModelConstructor, train_loader: DataLoader, val_batches: list[tuple[torch.Tensor, torch.Tensor]], config: TrainConfig, out_dir: str | Path, data_settings: dict, resume: bool = False, keep_every: int | None = None, keep_steps: set[int] | None = None) -> int:
+def train(model: ModelConstructor, train_loader: DataLoader, val_batches: list[tuple[torch.Tensor, torch.Tensor]], config: TrainConfig, out_dir: str | Path, data_settings: dict, resume: bool = False, keep_every: int | None = None, keep_steps: set[int] | None = None, resume_from: str | Path | None = None, may_differ: tuple[str, ...] = ()) -> int:
     """Train until config.total_steps batches are consumed, skipped ones included. Returns the step reached.
+
+    resume_from, may_differ: only for a branch (learning_dynamics/branch_decay.py): resume from this checkpoint instead of
+    out_dir/latest.pt, with these train settings allowed to differ. out_dir/log.jsonl must already exist.
 
     keep_every: also keep a copy of the checkpoint as step_000200.pt, step_000400.pt, ... next to latest.pt.
     keep_steps: also keep a copy at each of these step numbers (for checkpoints on a log scale).
@@ -258,7 +264,7 @@ def train(model: ModelConstructor, train_loader: DataLoader, val_batches: list[t
     scaler = torch.amp.GradScaler(device.type, enabled=config.fp16)
     step, window = 0, new_window()
     if resume:
-        step, window = load_checkpoint(latest, model, optimizers, scaler, config, data_settings)
+        step, window = load_checkpoint(resume_from or latest, model, optimizers, scaler, config, data_settings, may_differ)
         kept = [line for line in log_path.read_text().splitlines(keepends=True) if json.loads(line)["step"] <= step]
         log_path.write_text("".join(kept))  # lines after the checkpoint will be written again
     elif latest.exists():

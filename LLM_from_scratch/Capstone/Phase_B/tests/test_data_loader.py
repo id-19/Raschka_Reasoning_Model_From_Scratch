@@ -253,6 +253,23 @@ def transform_cleans_train_and_val_and_none_changes_nothing():
     assert read_back(loader(transform=lambda text: "")) == []  # a document cleaned to nothing is dropped
 
 
+def skip_on_raw_sees_the_raw_text():
+    """A skip function with on_raw = True gets the text before the transform; otherwise the transformed text."""
+    seen_raw, seen_clean = [], []
+    def raw_skip(text):
+        seen_raw.append(text)
+        return False
+    raw_skip.on_raw = True
+    def clean_skip(text):
+        seen_clean.append(text)
+        return False
+    docs = [d for d in DOCS if not is_val(d, 100)][:20]
+    for skip, seen in [(raw_skip, seen_raw), (clean_skip, seen_clean)]:
+        loader = DataLoader(ListLoader(docs), TOK, 2, 8, 10**9, split="train", skip=skip, transform=str.upper)
+        list(loader.batches())
+        assert seen == (docs if skip is raw_skip else [d.upper() for d in docs])
+
+
 CHECKS = [
     shapes_and_dtype,
     targets_are_inputs_shifted_by_one,
@@ -271,6 +288,7 @@ CHECKS = [
     prefetch_passes_errors_on,
     incomplete_last_batch_is_dropped,
     transform_cleans_train_and_val_and_none_changes_nothing,
+    skip_on_raw_sees_the_raw_text,
 ]
 
 if __name__ == "__main__":

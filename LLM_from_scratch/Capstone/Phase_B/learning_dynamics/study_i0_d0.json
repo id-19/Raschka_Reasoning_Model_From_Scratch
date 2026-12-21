@@ -4,10 +4,11 @@
   "type": "vanilla"
  },
  "tokenizer": "tokenizer.json",
- "skip": "learning_dynamics.split:is_reserved",
+ "skip": "data_check.hooks:drop_bad_or_reserved",
+ "transform": "data_check.hooks:clean",
  "data": [
   {
-   "source": "/content/tinystories/data/train-*.parquet",
+   "source": "/content/tinystories_dedup/train-*.parquet",
    "weight": 1.0
   }
  ],
@@ -16,6 +17,8 @@
   "batch": 32,
   "context": 256,
   "peak_lr": 0.003,
+  "schedule": "wsd",
+  "decay_frac": 0.2,
   "fp16": true,
   "seed": 0,
   "data_seed": 0,

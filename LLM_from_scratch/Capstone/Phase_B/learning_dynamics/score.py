@@ -62,9 +62,10 @@ def token_counts(tokenizer: MyTokenizer, run: Path, files: list[str] | None, dat
         used = 0
         for text in stories(files):
             if text and not is_val(text, val_every):
+                raw = text
                 if transform is not None:
                     text = transform(text)
-                if not text or (skip is not None and skip(text)):
+                if not text or (skip is not None and skip(raw if getattr(skip, "on_raw", False) else text)):
                     continue
                 for i in tokenizer.tokenize(text, end_of_doc=True):
                     counts[i] += 1

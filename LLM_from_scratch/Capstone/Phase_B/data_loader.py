@@ -43,7 +43,7 @@ class DataLoader:
         self.batch_size, self.context_length, self.max_chars = batch_size, context_length, max_chars
         self.split, self.val_every, self.shuffle_blocks = split, val_every, shuffle_blocks
         self.per_piece, self.weights, self.seed = per_piece, weights, seed
-        self.skip = skip  # optional text -> bool: train documents it accepts are left out
+        self.skip = skip  # optional text -> bool: train documents it accepts are left out; it sees the transformed text, or the raw text if skip.on_raw is True
         self.transform = transform  # optional text -> text: cleans every document, train and val, before skip and tokenising
 
     def _blocks(self):
@@ -55,11 +55,12 @@ class DataLoader:
         for text in documents:
             if not text or is_val(text, self.val_every) != (self.split == "val"):
                 continue
+            raw = text
             if self.transform is not None:
                 text = self.transform(text)
                 if not text:
                     continue
-            if self.skip is not None and self.split == "train" and self.skip(text):
+            if self.skip is not None and self.split == "train" and self.skip(raw if getattr(self.skip, "on_raw", False) else text):
                 continue
             ids += self.tokenizer.tokenize(text, end_of_doc=True)
             while len(ids) - start >= size:
