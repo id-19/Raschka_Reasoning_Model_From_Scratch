@@ -176,6 +176,10 @@ Dropped at 7.7M: raw vs cleaned, budget split, mixer ladder (GDN vs KDA moves to
 
 A choice wins only if it beats the alternative by more than twice the seed-to-seed spread. The study comes before the forgetting curve because the curve starts from the study's checkpoints.
 
+## Published evidence
+
+Few papers give exact numbers near 100M parameters. The best one tuned both optimizers and found Muon about 1.4 times faster than AdamW at that size, falling to 1.1 times at 1.2B (Wen et al. 2025, arXiv 2509.02046).
+
 ## Predictions
 
 Written before the runs. Fill in the results later.
