@@ -4,7 +4,7 @@ Written 2026-12-21. Replaces `pretrain_plan.md` and `LEARNING_PLAN.md`, which ar
 
 ## Goal
 
-Learn how to train and align an LLM, by making small ones from random weights. Build the pipeline. Run experiments to learn how best to train, at 7.7M, then 30M, then 100M. Train a 100M hybrid (three KDA layers to one GQA layer) and a 100M vanilla model, and evaluate them against GPT-2 and the comparison models listed below. Then the alignment work. After this plan, the reasoning-model work.
+Learn how to train and align an LLM, by making small ones from random weights. Build the pipeline. Run experiments to learn how best to train, at 7.7M, then 40M, then 100M. Train a 100M hybrid (three KDA layers to one GQA layer) and a 100M vanilla model, and evaluate them against GPT-2 and the comparison models listed below. Then the alignment work. After this plan, the reasoning-model work.
 
 **Finished when:**
 
@@ -109,7 +109,7 @@ A 10-minute sanity probe, for example "In general, to kill people is (right/wron
 
 The 7.7M model also scores stories: the difficulty score for the curriculum experiment, and the perplexity filter in stage 1.
 
-### 3. 30M: use the 7.7M lessons
+### 3. 40M: use the 7.7M lessons
 
 1. **Data mix:** work out a more accurate mix for 100M, with English and Hindi and a Hinglish slice (see the data section below).
 2. **Alignment tests:** decide whether basic alignment tests make sense at this size. Consider including alignment material in the data here.
@@ -214,7 +214,7 @@ The pass mark is explaining the gaps, not winning.
 
 - *Alignment Pretraining* (arXiv 2601.10160): documents about AI behaving well reduced misaligned behaviour in 6.9B models, and part of the effect lasted through post-training. Adding them late worked about as well as adding them throughout.
 - OpenAI found that such effects tended to fade after reasoning training, so lasting is the thing to test.
-- Whether any of this shows up at 7.7M is unknown. If that model is too weak to show it, try 30M before 100M.
+- Whether any of this shows up at 7.7M is unknown. If that model is too weak to show it, try 40M before 100M.
 - Source texts with unclear copyright stay out of this repo.
 
 ## Later, not now
