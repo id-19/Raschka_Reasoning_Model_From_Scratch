@@ -124,11 +124,16 @@ def own_grad_norm(model) -> float:
     return math.sqrt(sum(p.grad.cpu().double().pow(2).sum().item() for p in model.parameters() if p.grad is not None))
 
 
-def planned_lr(step: int, total: int, peak: float, warmup_frac: float, min_frac: float) -> float:
+def planned_lr(step: int, total: int, peak: float, warmup_frac: float, min_frac: float, schedule: str = "cosine", decay_frac: float = 0.2) -> float:
     """Written here, not taken from train.py. Steps count from 1."""
     warmup = max(1, int(warmup_frac * total))
     if step <= warmup:
         return peak * step / warmup
+    if schedule == "wsd":  # stable at peak, then linear down over the last decay_frac of the steps
+        decay_start = max(warmup, total - max(1, int(decay_frac * total)))
+        if step <= decay_start:
+            return peak
+        return peak * (1 - (1 - min_frac) * (step - decay_start) / (total - decay_start))
     progress = (step - warmup) / (total - warmup)
     return peak * (min_frac + (1 - min_frac) * 0.5 * (1 + math.cos(math.pi * progress)))
 
@@ -424,7 +429,7 @@ def short_run(s: Setup) -> dict:
             lr = config.peak_lr * T.lr_factor(k, config)
             before = {n: p.detach().clone() for n, p in model.named_parameters()}
             skipped = T.train_step(model, optimizers, scaler, *small(s, k - 1), config, lr)[2]
-            run["planned"].append(planned_lr(k, SHORT_STEPS, config.peak_lr, config.warmup_frac, config.min_lr_frac))
+            run["planned"].append(planned_lr(k, SHORT_STEPS, config.peak_lr, config.warmup_frac, config.min_lr_frac, config.schedule, config.decay_frac))
             run["held"].append([g["lr"] for o in optimizers for g in o.param_groups])
             run["lr"] = run.get("lr", []) + [lr]
             run["skipped"] += skipped
@@ -440,7 +445,7 @@ def check_schedule(s: Setup) -> str:
     c = s.config
     worst = 0.0
     for step in range(1, c.total_steps + 1):
-        want = planned_lr(step, c.total_steps, c.peak_lr, c.warmup_frac, c.min_lr_frac)
+        want = planned_lr(step, c.total_steps, c.peak_lr, c.warmup_frac, c.min_lr_frac, c.schedule, c.decay_frac)
         got = c.peak_lr * T.lr_factor(step, c)
         worst = max(worst, abs(got - want) / c.peak_lr)
         need(abs(got - want) <= LR_TOL * c.peak_lr, f"step {step}/{c.total_steps}: lr_factor gives lr {got:.4e}, planned {want:.4e}")
@@ -448,7 +453,7 @@ def check_schedule(s: Setup) -> str:
     for k, (want, lr, held) in enumerate(zip(run["planned"], run["lr"], run["held"]), start=1):
         need(abs(lr - want) <= LR_TOL * c.peak_lr, f"short run step {k}: lr_factor gives {lr:.4e}, planned {want:.4e}")
         need(all(abs(h - want) <= LR_TOL * c.peak_lr for h in held), f"short run step {k}: planned lr {want:.4e}, the optimizer groups hold {held}")
-    return (f"all {c.total_steps} steps within {worst:.1e} x peak of the plan (peak {c.peak_lr:g}, warmup {c.warmup_frac}, floor {c.min_lr_frac}); "
+    return (f"all {c.total_steps} steps within {worst:.1e} x peak of the plan ({c.schedule}, peak {c.peak_lr:g}, warmup {c.warmup_frac}, floor {c.min_lr_frac}); "
             f"every optimizer group held the planned lr over {SHORT_STEPS} steps")
 
 

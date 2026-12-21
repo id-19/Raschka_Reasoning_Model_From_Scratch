@@ -104,9 +104,38 @@ def lr_factor_matches_hand_values():
     assert all(a >= b for a, b in zip(steps, steps[1:]))
 
 
+def wsd_schedule_has_warmup_stable_and_decay():
+    config = TrainConfig(total_steps=100, schedule="wsd", warmup_frac=0.1, decay_frac=0.2, min_lr_frac=0.05)  # warmup 10, stable to 80, decay 81..100
+    assert lr_factor(1, config) == 0.1 and lr_factor(10, config) == 1.0  # warmup end
+    assert lr_factor(11, config) == 1.0 and lr_factor(45, config) == 1.0 and lr_factor(80, config) == 1.0  # stable
+    assert abs(lr_factor(81, config) - (1 - 0.95 * 0.05)) < 1e-12  # first decay step
+    assert abs(lr_factor(90, config) - (1 - 0.95 * 0.5)) < 1e-12
+    assert abs(lr_factor(100, config) - 0.05) < 1e-12  # last step
+    steps = [lr_factor(s, config) for s in range(10, 101)]
+    assert all(a >= b for a, b in zip(steps, steps[1:]))
+    assert lr_factor(1, TrainConfig(total_steps=100)) == lr_factor(1, replace(config, schedule="cosine", warmup_frac=0.05))  # default stays cosine
+    assert TrainConfig(total_steps=10).schedule == "cosine"
+
+
+def checkpoint_without_the_schedule_resumes_as_cosine():
+    with tempfile.TemporaryDirectory() as tmp:
+        loader, val, config = make_loader(), [make_batch(4, seed=7)], small_run_config("adamw")
+        train(make_model(), loader, val, config, Path(tmp), dict(data="fake"))
+        saved = torch.load(Path(tmp) / "latest.pt", weights_only=True)
+        del saved["train_config"]["schedule"], saved["train_config"]["decay_frac"]  # as saved before wsd
+        torch.save(saved, Path(tmp) / "latest.pt")
+        train(make_model(), loader, val, config, Path(tmp), dict(data="fake"), resume=True)
+        try:
+            train(make_model(), loader, val, replace(config, schedule="wsd"), Path(tmp), dict(data="fake"), resume=True)
+        except ValueError as e:
+            assert "schedule" in str(e), str(e)
+            return
+        raise AssertionError("a wsd run resumed from a cosine checkpoint")
+
+
 def bad_train_configs_raise():
     for kw in [dict(optimizer="sgd"), dict(total_steps=1), dict(warmup_frac=1.0), dict(min_lr_frac=1.5),
-               dict(micro_batch=0), dict(peak_lr=0), dict(log_every=0)]:
+               dict(micro_batch=0), dict(peak_lr=0), dict(log_every=0), dict(schedule="linear"), dict(decay_frac=0)]:
         try:
             TrainConfig(**{"total_steps": 10, **kw})
         except ValueError:
@@ -770,7 +799,7 @@ def save_and_eval_every_are_used():
 
 
 GROUPS = {
-    "config": [lr_factor_matches_hand_values, bad_train_configs_raise],
+    "config": [lr_factor_matches_hand_values, wsd_schedule_has_warmup_stable_and_decay, bad_train_configs_raise],
     "optimizers": [every_parameter_is_in_one_group_with_the_right_decay, muon_updates_have_similar_singular_values],
     "stage1": [
         s1_returns_float_float_bool, s1_loss_is_the_mean_over_every_target, s1_lr_is_set_on_every_group,
@@ -799,7 +828,7 @@ GROUPS = {
     "options": [
         kda_chunk_changes_speed_not_results, kda_chunk_must_be_a_power_of_two, resuming_with_another_kda_chunk_is_refused,
         local_data_is_recorded_and_used, local_data_needs_parquet_files,
-        checkpoint_without_the_local_flag_resumes_only_as_not_local, save_and_eval_every_are_used,
+        checkpoint_without_the_local_flag_resumes_only_as_not_local, checkpoint_without_the_schedule_resumes_as_cosine, save_and_eval_every_are_used,
     ],
     "loop": [
         evaluate_leaves_the_model_in_train_mode, grad_parts_add_up_to_the_true_norm, every_log_line_has_the_grad_parts,

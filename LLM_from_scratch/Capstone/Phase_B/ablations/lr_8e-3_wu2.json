@@ -1,0 +1,28 @@
+{
+ "out": "runs/ablation_lr_8e-3_wu2",
+ "model": {
+  "type": "vanilla"
+ },
+ "tokenizer": "tokenizer.json",
+ "data": [
+  {
+   "source": "/content/tinystories/data/train-*.parquet",
+   "weight": 1.0
+  }
+ ],
+ "pretrain": {
+  "steps": 4883,
+  "batch": 32,
+  "context": 256,
+  "optimizer": "muon",
+  "peak_lr": 0.008,
+  "warmup_frac": 0.02,
+  "schedule": "wsd",
+  "decay_frac": 0.2,
+  "fp16": true,
+  "seed": 0,
+  "data_seed": 0,
+  "eval_every": 244,
+  "save_every": 500
+ }
+}

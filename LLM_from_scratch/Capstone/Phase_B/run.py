@@ -39,7 +39,7 @@ from tokenizer import MyTokenizer
 
 HERE = Path(__file__).resolve().parent
 STAGES = ["tokenizer", "preflight", "pretrain", "sft", "samples"]
-TRAIN_EXTRAS = ["optimizer", "micro_batch", "warmup_frac", "min_lr_frac", "log_every", "max_norm", "weight_decay"]  # optional "pretrain" keys that go to TrainConfig as they are
+TRAIN_EXTRAS = ["optimizer", "micro_batch", "warmup_frac", "min_lr_frac", "schedule", "decay_frac", "log_every", "max_norm", "weight_decay"]  # optional "pretrain" keys that go to TrainConfig as they are
 
 
 def here(path: str) -> Path:

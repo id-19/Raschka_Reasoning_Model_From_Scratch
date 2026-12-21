@@ -37,6 +37,8 @@ class TrainConfig:
     peak_lr: float = 1e-3
     min_lr_frac: float = 0.05
     warmup_frac: float = 0.05
+    schedule: str = "cosine"  # "cosine", or "wsd": warmup, stable at peak, then decay
+    decay_frac: float = 0.2  # wsd only: the last share of the steps spent decaying
     max_norm: float = 1.0
     weight_decay: float = 0.1
     micro_batch: int | None = None  # rows per forward pass; None = the whole batch
@@ -51,6 +53,10 @@ class TrainConfig:
             raise ValueError(f"optimizer must be 'muon' or 'adamw', got {self.optimizer!r}")
         if self.total_steps < 2:
             raise ValueError(f"total_steps must be at least 2, got {self.total_steps}")
+        if self.schedule not in ("cosine", "wsd"):
+            raise ValueError(f"schedule must be 'cosine' or 'wsd', got {self.schedule!r}")
+        if not 0 < self.decay_frac <= 1:
+            raise ValueError(f"decay_frac must be in (0, 1], got {self.decay_frac}")
         if not 0 <= self.warmup_frac < 1:
             raise ValueError(f"warmup_frac must be in [0, 1), got {self.warmup_frac}")
         if not 0 <= self.min_lr_frac <= 1:
@@ -64,10 +70,19 @@ class TrainConfig:
 
 
 def lr_factor(step: int, config: TrainConfig) -> float:
-    """Multiplier on peak_lr for step 1..total_steps: linear warmup, then half-cosine down to min_lr_frac."""
+    """Multiplier on peak_lr for step 1..total_steps: linear warmup, then half-cosine down to min_lr_frac.
+
+    schedule "wsd": the same warmup, then constant at peak, then a linear decay to min_lr_frac over the last decay_frac of the steps.
+    """
     warmup = max(1, int(config.warmup_frac * config.total_steps))
     if step <= warmup:
         return step / warmup
+    if config.schedule == "wsd":
+        decay_start = max(warmup, config.total_steps - max(1, int(config.decay_frac * config.total_steps)))
+        if step <= decay_start:
+            return 1.0
+        progress = (step - decay_start) / (config.total_steps - decay_start)
+        return 1 - (1 - config.min_lr_frac) * progress  # linear; a 1 - sqrt(progress) decay is the common alternative
     progress = (step - warmup) / (config.total_steps - warmup)
     return config.min_lr_frac + (1 - config.min_lr_frac) * 0.5 * (1 + math.cos(math.pi * progress))
 
@@ -177,8 +192,9 @@ def load_checkpoint(path: str | Path, model: ModelConstructor, optimizers: list[
     saved = torch.load(path, map_location="cpu", weights_only=True)
     differing = []
     missing_is_false = {"tinystories_local": False}  # checkpoints from before --local-data do not have it
+    old_schedule = {"schedule": "cosine", "decay_frac": TrainConfig.decay_frac}  # checkpoints from before the wsd schedule do not have these
     for label, old, new in [("model", saved["model_config"], asdict(model.config)),
-                            ("train", saved["train_config"], asdict(config)), ("data", {**missing_is_false, **saved["data"]}, {**missing_is_false, **data_settings})]:
+                            ("train", {**old_schedule, **saved["train_config"]}, asdict(config)), ("data", {**missing_is_false, **saved["data"]}, {**missing_is_false, **data_settings})]:
         differing += [f"{label} setting {k}: saved {old.get(k)!r}, now {new.get(k)!r}"
                       for k in sorted(set(old) | set(new)) if old.get(k) != new.get(k)]
     if differing:
@@ -439,6 +455,8 @@ if __name__ == "__main__":
     parser.add_argument("--context", type=int, default=256)
     parser.add_argument("--peak-lr", type=float, default=1e-3)
     parser.add_argument("--optimizer", choices=["muon", "adamw"], default="muon")
+    parser.add_argument("--schedule", choices=["cosine", "wsd"], default="cosine")
+    parser.add_argument("--decay-frac", type=float, default=TrainConfig.decay_frac, help="wsd only: the last share of the steps spent decaying")
     parser.add_argument("--micro-batch", type=int, default=None)
     parser.add_argument("--fp16", action="store_true")
     parser.add_argument("--seed", type=int, default=0)
@@ -457,7 +475,7 @@ if __name__ == "__main__":
     if (out / "latest.pt").exists() and not args.resume:
         raise SystemExit(f"{out / 'latest.pt'} exists: add --resume to carry on, or choose another --out")
     config = TrainConfig(total_steps=args.steps, peak_lr=args.peak_lr, optimizer=args.optimizer,
-                         micro_batch=args.micro_batch, fp16=args.fp16, save_every=args.save_every, eval_every=args.eval_every)
+                         micro_batch=args.micro_batch, schedule=args.schedule, decay_frac=args.decay_frac, fp16=args.fp16, save_every=args.save_every, eval_every=args.eval_every)
     device = torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
     tokenizer = MyTokenizer.load(HERE / args.tokenizer)
     model_config = replace(HYBRID if args.model == "hybrid" else VANILLA, context_length=args.context, vocab_size=len(tokenizer.vocab))
