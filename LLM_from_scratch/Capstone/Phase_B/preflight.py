@@ -538,11 +538,14 @@ def main() -> None:
     parser.add_argument("--kda-impl", choices=IMPLS, default="plain")
     parser.add_argument("--local-data", default=None)
     parser.add_argument("--tokenizer", default="tokenizer.json")
+    parser.add_argument("--schedule", choices=["cosine", "wsd"], default="cosine")
+    parser.add_argument("--decay-frac", type=float, default=T.TrainConfig.decay_frac)
+    parser.add_argument("--warmup-frac", type=float, default=T.TrainConfig.warmup_frac)
     args = parser.parse_args()
 
     started = time.perf_counter()
     config = T.TrainConfig(total_steps=args.steps, peak_lr=args.peak_lr, optimizer=args.optimizer,
-                           micro_batch=args.micro_batch, fp16=args.fp16)
+                           micro_batch=args.micro_batch, fp16=args.fp16, schedule=args.schedule, decay_frac=args.decay_frac, warmup_frac=args.warmup_frac)
     device = torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
     tokenizer = MyTokenizer.load(HERE / args.tokenizer)
     model_config = replace(HYBRID if args.model == "hybrid" else VANILLA, context_length=args.context, vocab_size=len(tokenizer.vocab))

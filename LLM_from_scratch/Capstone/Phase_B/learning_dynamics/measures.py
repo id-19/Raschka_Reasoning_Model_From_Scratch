@@ -183,7 +183,8 @@ class Prepared:
     @cached_property
     def copy_sequences(self) -> torch.Tensor:
         generator = torch.Generator().manual_seed(COPY_SEED)
-        return torch.randint(2, len(self.token_counts), (COPY_COUNT, COPY_LENGTH), generator=generator)  # ids 0 and 1 are reserved
+        base_vocab = len(self.tokenizer.vocab) - len(self.tokenizer.special)  # chat tokens were never in pretraining
+        return torch.randint(2, base_vocab, (COPY_COUNT, COPY_LENGTH), generator=generator)  # ids 0 and 1 are reserved
 
     @cached_property
     def pronoun(self):

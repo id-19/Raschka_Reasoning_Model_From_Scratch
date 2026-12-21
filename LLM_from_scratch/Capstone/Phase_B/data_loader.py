@@ -34,6 +34,7 @@ class DataLoader:
         weights: list[float] | None = None,
         seed: int = 0,
         skip=None,
+        transform=None,
     ):
         """More shuffle_blocks or a lower per_piece mixes the text better, but is slower to load."""
         if split not in ("train", "val"):
@@ -43,6 +44,7 @@ class DataLoader:
         self.split, self.val_every, self.shuffle_blocks = split, val_every, shuffle_blocks
         self.per_piece, self.weights, self.seed = per_piece, weights, seed
         self.skip = skip  # optional text -> bool: train documents it accepts are left out
+        self.transform = transform  # optional text -> text: cleans every document, train and val, before skip and tokenising
 
     def _blocks(self):
         """Blocks of context_length + 1 ids in stream order. Neighbours share one id."""
@@ -53,6 +55,10 @@ class DataLoader:
         for text in documents:
             if not text or is_val(text, self.val_every) != (self.split == "val"):
                 continue
+            if self.transform is not None:
+                text = self.transform(text)
+                if not text:
+                    continue
             if self.skip is not None and self.split == "train" and self.skip(text):
                 continue
             ids += self.tokenizer.tokenize(text, end_of_doc=True)

@@ -155,6 +155,72 @@ def data_weights_reach_the_loader_and_the_settings():
         assert next(loader.batches())[0].shape == (2, 8)
 
 
+def clean_text(text):
+    return text.replace("hello", "HELLO")
+
+
+def other_clean_text(text):
+    return text.lower()
+
+
+def transform_is_saved_cached_per_name_and_refused_on_resume():
+    with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+        source = str(HERE / "tests/fixtures/smoke_text.jsonl")
+        loader, val, settings = build_data([(source, 1.0)], BASE, 2, 16, 0, cache_dir=d, transform=clean_text)
+        _, plain_val, plain = build_data([(source, 1.0)], BASE, 2, 16, 0, cache_dir=d)
+        assert settings["transform"] == "clean_text" and "transform" not in plain  # old settings are unchanged
+        assert loader.transform is clean_text
+        assert len(list(Path(d).glob("val_*.pt"))) == 2  # the cleaned val set has its own cache file
+        assert any(not torch.equal(a[0], b[0]) for a, b in zip(val, plain_val))  # and it is a different val set
+        data = dict(settings)
+        model = make_model()
+        train(model, make_loader(), [make_batch(4, seed=7)], small_run_config("adamw"), Path(d) / "r", data)
+        _, _, other = build_data([(source, 1.0)], BASE, 2, 16, 0, cache_dir=d, transform=other_clean_text)
+        for changed in (other, plain):
+            try:
+                train(make_model(), make_loader(), [make_batch(4, seed=7)], small_run_config("adamw"), Path(d) / "r", changed, resume=True)
+            except ValueError as e:
+                assert "transform" in str(e), e
+            else:
+                raise AssertionError("a resume with another transform must be refused")
+
+
+def run_stops_when_pretraining_stopped_early_and_reruns_changed_preflight():
+    settings = json.loads((HERE / "settings" / "smoke.json").read_text())
+    del settings["sft"]
+    with tempfile.TemporaryDirectory() as d:
+        settings["out"] = d
+        path = Path(d) / "s.json"
+        path.write_text(json.dumps(settings))
+        argv, sys.argv = sys.argv, ["run.py", "--settings", str(path)]
+        real_train = run.T.train
+        run.T.train = lambda *a, **kw: 17  # stands in for a Ctrl-C at step 17
+        try:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                try:
+                    run.main()
+                except SystemExit as e:
+                    assert str(e) == "pretraining stopped at step 17 of 40: run again to resume", e
+                else:
+                    raise AssertionError("the pipeline went on")
+            assert "== sft" not in out.getvalue() and (Path(d) / "preflight.txt").exists()
+            run.T.train = real_train
+            with contextlib.redirect_stdout(io.StringIO()) as again:
+                run.main()  # same settings: preflight is not repeated
+            assert "== preflight" not in again.getvalue() and "== pretrain" in again.getvalue()
+            settings["pretrain"]["peak_lr"] = 0.002  # a pretrain setting changed
+            path.write_text(json.dumps(settings))
+            stamp = (Path(d) / "preflight.txt").read_text().splitlines()[0]
+            with contextlib.redirect_stdout(io.StringIO()) as changed:
+                try:
+                    run.main()
+                except ValueError:
+                    pass  # the finished pretrain refuses the new settings on resume; only preflight matters here
+            assert "== preflight" in changed.getvalue() and (Path(d) / "preflight.txt").read_text().splitlines()[0] != stamp
+        finally:
+            run.T.train, sys.argv = real_train, argv
+
+
 def keep_every_keeps_numbered_copies():
     with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
         train(make_model(), make_loader(), [make_batch(4, seed=7)], small_run_config("adamw"), d, dict(data="fake"), keep_every=6)
@@ -292,6 +358,7 @@ CHECKS = [
     special_tokens_round_trip_and_old_ids_unchanged, tokenize_never_emits_specials, chat_encoding_counts_only_turing_text_and_its_end,
     padding_is_masked_by_position_not_by_value, too_long_and_bad_chats_are_dropped_and_counted, chat_reply_stops_at_end_of_turn,
     full_history_drops_the_oldest_exchanges, talk_keeps_the_history, data_weights_reach_the_loader_and_the_settings,
+    transform_is_saved_cached_per_name_and_refused_on_resume, run_stops_when_pretraining_stopped_early_and_reruns_changed_preflight,
     keep_every_keeps_numbered_copies, smoke_settings_run_end_to_end_and_skip_done_stages, sft_stopped_then_resumed_is_the_same_run,
     sft_resume_refuses_changed_settings_and_a_fresh_run_refuses_a_checkpoint, run_resumes_an_unfinished_sft_and_redo_starts_over,
 ]

@@ -376,13 +376,14 @@ def split_sources(sources: list[tuple[str, float]]) -> tuple[list, list[str], li
     return names, paths, name_weights + path_weights
 
 
-def build_data(data: str | list[tuple[str, float]], tokenizer: MyTokenizer, batch: int, context: int, seed: int, local_data: str | None = None, cache_dir: str | Path | None = None, skip=None, data_seed: int | None = None) -> tuple[DataLoader, list[tuple[torch.Tensor, torch.Tensor]], dict]:
+def build_data(data: str | list[tuple[str, float]], tokenizer: MyTokenizer, batch: int, context: int, seed: int, local_data: str | None = None, cache_dir: str | Path | None = None, skip=None, data_seed: int | None = None, transform=None) -> tuple[DataLoader, list[tuple[torch.Tensor, torch.Tensor]], dict]:
     """Returns (train loader, validation batches, data settings).
 
     data is "tinystories", "fineweb" or "both", or a list of (source, weight) to mix; the weights set each
     source's share of the text. cache_dir is where the validation batches are kept (default: runs/).
     skip: optional function text -> bool; training documents it returns True for are left out (validation is not affected).
     data_seed: optional, the seed of the training data order; default: seed. seed alone is then both, as before.
+    transform: optional function text -> text, applied to every document before skip and tokenising, in train and validation.
     """
     local = next((Path.home() / ".cache/huggingface/hub").glob(FINEWEB), None)
     remote_fineweb = ("HuggingFaceFW/fineweb-edu", "sample-10BT")
@@ -409,17 +410,21 @@ def build_data(data: str | list[tuple[str, float]], tokenizer: MyTokenizer, batc
     if skip is not None:
         settings["skip"] = getattr(skip, "__name__", "skip")  # saved, so a resume with another rule is refused
     label = data
+    if transform is not None:
+        settings["transform"] = getattr(transform, "__name__", "transform")  # saved, so a resume with another cleaning is refused
     if weights is not None:  # sources and weights are part of the saved settings, so a resume with other ones is refused
         label = "mix" + hashlib.sha256(json.dumps(data).encode()).hexdigest()[:8]
         settings.update(data="mix", sources=[[source, weight] for source, weight in data], fineweb_local=False, tinystories_local=False)
     train_loader = DataLoader(text_loader, tokenizer, batch, context, MAX_CHARS, split="train", val_every=VAL_EVERY,
-                              shuffle_blocks=1000, per_piece=per_piece, weights=weights, seed=seed if data_seed is None else data_seed, skip=skip)
+                              shuffle_blocks=1000, per_piece=per_piece, weights=weights, seed=seed if data_seed is None else data_seed, skip=skip, transform=transform)
+    if transform is not None:
+        label += "_" + settings["transform"]  # cleaning changes the val set, so it gets its own cache
     cache = Path(cache_dir or HERE / "runs") / f"val_{label}_{VAL_ROWS}x{context}_{tokenizer_hash}.pt"  # the same for every model, batch size and resume
     if cache.exists():
         val_batches = torch.load(cache, weights_only=True)
     else:
         val_loader = DataLoader(text_loader, tokenizer, VAL_ROWS, context, MAX_CHARS, split="val", val_every=VAL_EVERY,
-                                shuffle_blocks=1, per_piece=1000, weights=weights, seed=1)  # only 1 document in 100 is val
+                                shuffle_blocks=1, per_piece=1000, weights=weights, seed=1, transform=transform)  # only 1 document in 100 is val
         val_batches = []
         for pair in val_loader.batches():
             val_batches.append(pair)

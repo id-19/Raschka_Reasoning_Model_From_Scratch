@@ -8,7 +8,7 @@ import time
 
 import torch
 
-from data_loader import DataLoader, prefetch
+from data_loader import DataLoader, is_val, prefetch
 from tokenizer import MyTokenizer
 
 
@@ -242,6 +242,17 @@ def incomplete_last_batch_is_dropped():
                 assert n_batches == num_batches, f"The correct number of batches was not returned! Wanted: {n_batches}, Got: {num_batches}"
 
 
+def transform_cleans_train_and_val_and_none_changes_nothing():
+    clean = lambda text: text.replace("banana", "the")
+    for split in ("train", "val"):
+        plain = loader(split=split, val_every=3)
+        assert read_back(loader(split=split, val_every=3, transform=None)) == read_back(plain)
+        got = read_back(loader(split=split, val_every=3, transform=clean))
+        held = [d for d in DOCS if is_val(d, 3) == (split == "val")]  # the split is decided on the text as it was
+        assert stream_of([clean(d) for d in held])[:len(got)] == got and got != read_back(plain), split  # read_back leaves off the unfinished last block
+    assert read_back(loader(transform=lambda text: "")) == []  # a document cleaned to nothing is dropped
+
+
 CHECKS = [
     shapes_and_dtype,
     targets_are_inputs_shifted_by_one,
@@ -258,7 +269,8 @@ CHECKS = [
     prefetch_changes_nothing_but_the_timing,
     prefetch_loads_ahead_and_stops_when_told,
     prefetch_passes_errors_on,
-    incomplete_last_batch_is_dropped
+    incomplete_last_batch_is_dropped,
+    transform_cleans_train_and_val_and_none_changes_nothing,
 ]
 
 if __name__ == "__main__":

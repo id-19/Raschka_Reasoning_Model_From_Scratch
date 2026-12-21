@@ -11,15 +11,16 @@ Stages, each writing into the "out" folder, in this order:
 A stage whose output exists is skipped. --redo STAGE moves its output (and every later stage's) aside and runs it again.
 
 Settings sections: model {type, overrides}, tokenizer, data [{source, weight}], pretrain {steps, batch, context,
-peak_lr, fp16, seed, data_seed, eval_every, save_every, keep_every, keep_tokens}, sft {chats, steps, batch, lr, warmup, seed, save_every}, out, and
-optionally device and skip. seed sets the starting weights (and the data order unless data_seed is given). keep_tokens is a list of token counts: step_NNNNNN.pt is kept at the step nearest each.
-skip is "module:function": training documents it accepts are left out. Without an sft section the sft and samples stages are skipped. A data source is a Hugging Face dataset name ("name" or "name:config") or a local file glob.
+peak_lr, fp16, seed, data_seed, eval_every, save_every, keep_every, keep_tokens}, sft {chats, steps, batch, lr, warmup, seed, save_every, and optionally schedule, weight_decay, max_norm}, out, and
+optionally device, skip and transform. seed sets the starting weights (and the data order unless data_seed is given). keep_tokens is a list of token counts: step_NNNNNN.pt is kept at the step nearest each.
+skip is "module:function": training documents it accepts are left out. transform is "module:function" too: it cleans every document (text -> text), train and validation, before skip. A changed model, tokenizer, data or pretrain section (or skip or transform) runs preflight again. Without an sft section the sft and samples stages are skipped. A data source is a Hugging Face dataset name ("name" or "name:config") or a local file glob.
 """
 import argparse
 import importlib
 import itertools
 import json
 import sys
+import hashlib
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -72,6 +73,20 @@ def skip_rule(settings: dict):
     return getattr(importlib.import_module(module), name)
 
 
+def transform_rule(settings: dict):
+    """The function named by settings["transform"] ("module:function"), or None."""
+    if "transform" not in settings:
+        return None
+    module, name = settings["transform"].split(":")
+    return getattr(importlib.import_module(module), name)
+
+
+def preflight_hash(settings: dict) -> str:
+    """Changes when a setting that preflight checks changes."""
+    keys = ["model", "tokenizer", "data", "pretrain", "skip", "transform"]
+    return hashlib.sha256(json.dumps({k: settings.get(k) for k in keys}, sort_keys=True).encode()).hexdigest()[:12]
+
+
 def keep_steps(settings: dict) -> set[int] | None:
     """The steps nearest the token counts in pretrain["keep_tokens"]; the last step is always among them."""
     p = settings["pretrain"]
@@ -117,14 +132,16 @@ def main() -> None:
 
     def data():
         if not built:
-            built.append(T.build_data(sources_of(settings), tokenizer, p["batch"], p["context"], p.get("seed", 0), cache_dir=out / "cache", skip=skip_rule(settings), data_seed=p.get("data_seed")))
+            built.append(T.build_data(sources_of(settings), tokenizer, p["batch"], p["context"], p.get("seed", 0), cache_dir=out / "cache", skip=skip_rule(settings), data_seed=p.get("data_seed"), transform=transform_rule(settings)))
         return built[0]
 
-    if not outputs["preflight"].exists():
+    stamp = f"settings hash {preflight_hash(settings)}"  # first line of preflight.txt
+    checked = outputs["preflight"].exists() and outputs["preflight"].read_text().splitlines()[:1] == [stamp]
+    if not checked:
         print("== preflight", flush=True)
         train_loader, val_batches, _ = data()
         first = list(itertools.islice(train_loader.batches(), preflight.BATCHES))
-        lines = []
+        lines = [stamp]
         results = preflight.run_checks(preflight.Setup(model_config, config, device, p.get("seed", 0), p["batch"], p["context"], first, val_batches),
                                        out=lambda line: (lines.append(line), print(line, flush=True)))
         if "FAIL" in results.values():
@@ -139,7 +156,9 @@ def main() -> None:
         torch.manual_seed(p.get("seed", 0))
         model = ModelConstructor(model_config).to(device)
         print(f"{model.num_params():,} parameters", flush=True)
-        T.train(model, train_loader, val_batches, config, outputs["pretrain"], data_settings, resume=latest.exists(), keep_every=p.get("keep_every"), keep_steps=keep_steps(settings))
+        reached = T.train(model, train_loader, val_batches, config, outputs["pretrain"], data_settings, resume=latest.exists(), keep_every=p.get("keep_every"), keep_steps=keep_steps(settings))
+        if reached < config.total_steps:
+            raise SystemExit(f"pretraining stopped at step {reached} of {config.total_steps}: run again to resume")
 
     s = settings.get("sft")
     if s is not None and not (outputs["sft"] / "sft.pt").exists():
@@ -147,7 +166,8 @@ def main() -> None:
         saved, model = load_checkpoint(latest, device)
         del saved
         sft_config = T.TrainConfig(total_steps=s["steps"], peak_lr=s.get("lr", 3e-4), warmup_frac=s.get("warmup", T.TrainConfig.warmup_frac),
-                                   min_lr_frac=s.get("min_lr_frac", T.TrainConfig.min_lr_frac), optimizer=p.get("optimizer", "muon"), fp16=p.get("fp16", False),
+                                   min_lr_frac=s.get("min_lr_frac", T.TrainConfig.min_lr_frac), schedule=s.get("schedule", T.TrainConfig.schedule),
+                                   weight_decay=s.get("weight_decay", T.TrainConfig.weight_decay), max_norm=s.get("max_norm", T.TrainConfig.max_norm), optimizer=p.get("optimizer", "muon"), fp16=p.get("fp16", False),
                                    save_every=s.get("save_every", 50))
         torch.manual_seed(s.get("seed", 0))
         reached = chat_sft(model, tokenizer, here(s["chats"]), outputs["sft"], sft_config, s["batch"], s.get("seed", 0), data()[1],

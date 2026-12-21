@@ -196,6 +196,11 @@ def k5_data_seed():
     assert other_settings["data_seed"] == 1 and other_settings["seed"] == 0
 
 
+def k6_transform_rule():
+    assert run_module.transform_rule({}) is None
+    assert run_module.transform_rule({"transform": "learning_dynamics.split:is_reserved"}) is split.is_reserved
+
+
 # ---- measures ----
 def m1_pair_accuracy_known():
     pairs = [pair("a"), pair("a"), pair("b"), pair("b")]
@@ -338,12 +343,44 @@ def p2_plot_several_runs():
     assert "zorro/overall" in printed.getvalue() and "===== step 1" in (out / "samples.txt").read_text()
 
 
+def c2_token_counts_use_the_runs_own_data_settings():
+    tokenizer = MyTokenizer.load(str(HERE / "tokenizer.json"))
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    folder = Path(tempfile.mkdtemp())
+    rows = [json.loads(l)["text"] for l in FIXTURE.read_text().splitlines() if l.strip()]
+    pq.write_table(pa.table({"text": rows}), folder / "stories.parquet")
+    files = [str(folder / "stories.parquet")]
+    total = lambda data: sum(score.token_counts(tokenizer, Path(tempfile.mkdtemp()), files, data))
+    plain, ruled = total({}), total({"skip": "is_reserved", "val_every": 100})
+    assert 0 < ruled < plain  # the run's skip name is looked up and used
+    assert total({"val_every": 2}) < plain  # the val rule comes from the saved settings
+    try:
+        total({"skip": "no_such_rule"})
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError("an unknown skip name must stop, not count everything")
+    shutil.rmtree(folder)
+
+
+def c3_copying_sequences_use_only_the_pretraining_vocabulary():
+    chat = HERE / "tokenizer_chat.json"
+    if not chat.exists():
+        from add_chat_tokens import add_chat_tokens
+        add_chat_tokens(HERE / "tokenizer.json", chat)
+    tokenizer = MyTokenizer.load(str(chat))
+    base = len(tokenizer.vocab) - len(tokenizer.special)
+    sequences = Prepared(tokenizer, [], [1] * len(tokenizer.vocab), 2).copy_sequences
+    assert len(tokenizer.special) == 4 and sequences.max() < base and sequences.min() >= 2
+
+
 GROUPS = [
     ("split", [s1_rule_is_stable, s2_local_fraction]),
-    ("keep", [k1_keep_steps_from_tokens, k2_train_keeps_the_steps, k3_skip_rule, k4_run_without_sft, k5_data_seed]),
+    ("keep", [k1_keep_steps_from_tokens, k2_train_keeps_the_steps, k3_skip_rule, k4_run_without_sft, k5_data_seed, k6_transform_rule]),
     ("measures", [m1_pair_accuracy_known, m2_sentence_logprob_value, m3_pronoun_known, m4_capitals_known, m5_frequency_known, m6_copying_known,
                   m7_every_measure_runs_on_a_tiny_model, m8_names_and_templates, m9_zorro_data]),
-    ("score", [c1_score_resumes]),
+    ("score", [c1_score_resumes, c2_token_counts_use_the_runs_own_data_settings, c3_copying_sequences_use_only_the_pretraining_vocabulary]),
     ("plot", [p1_tokens_to_90, p2_plot_several_runs]),
 ]
 
