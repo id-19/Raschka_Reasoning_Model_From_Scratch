@@ -227,7 +227,7 @@ The pass mark is explaining the gaps, not winning.
 - BLiMP during training. For now it is scored afterwards.
 - A looped transformer, aligned, to talk to. Build a small one first to understand it.
 - A 500M model, and multi-GPU training.
-- The fast KDA bug hunt (`lessons/kda_hunt`).
-- Attention sinks and quiet heads: run `lessons/look_fine/measure.py` on the finished 100M models.
+- The fast KDA bug hunt (`kda_hunt/` in https://github.com/id-19/llm-training-bug-hunts).
+- Attention sinks and quiet heads: run `look_fine/measure.py` (in https://github.com/id-19/llm-training-bug-hunts) on the finished 100M models.
 - Curated data in other domains.
 - Small hybrid against small vanilla, with several seeds.
