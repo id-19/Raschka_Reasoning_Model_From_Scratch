@@ -55,8 +55,7 @@ ones (2,315 of the 3,774 reserved stories in the first 20,000 differed); `drop_b
 `data_loader.py` and `score.py` give it the raw text. `score.py` needs `--skip data_check.hooks:drop_bad_or_reserved --transform data_check.hooks:clean`
 (the notebook passes them).
 
-**Peak learning rate: not final.** `peak_lr` in the three `study_*.json` files (0.003) is a placeholder. Set it in all three from the
-learning-rate sweep (`ablations/`) before starting the study.
+**Peak learning rate:** 1e-3 with a 5% warm-up (977 steps, 8M tokens) in all three `study_*.json` files. A safe first choice, not tuned; the sweep in `ablations/` can change it later.
 
 ## What each measure tests (`measures.py`; all are small functions)
 
