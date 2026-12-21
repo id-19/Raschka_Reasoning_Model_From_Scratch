@@ -14,3 +14,10 @@ LLM_from_scratch/Pretrain/private/
 
 # Debug runs on the tiny model
 LLM_from_scratch/Instruct/runs/quick/
+
+.ruff_cache/
+*.zip
+LLM_from_scratch/Capstone/Phase_B/runs/*/
+LLM_from_scratch/Capstone/Phase_B/runs/val_*.pt
+LLM_from_scratch/Capstone/Phase_B/learning_dynamics/data/
+LLM_from_scratch/Capstone/Phase_B/lessons/
