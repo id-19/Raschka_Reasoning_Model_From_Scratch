@@ -1,0 +1,45 @@
+{
+ "out": "runs/smoke",
+ "device": "cpu",
+ "model": {
+  "type": "hybrid",
+  "overrides": {
+   "num_blocks": 4,
+   "embed_dim": 32,
+   "qkv_dim": 32,
+   "n_heads": 4,
+   "n_heads_kv": 2,
+   "d_ff": 48,
+   "kda_chunk": 8
+  }
+ },
+ "tokenizer": "tokenizer_chat.json",
+ "data": [
+  {
+   "source": "tests/fixtures/smoke_text.jsonl",
+   "weight": 1.0
+  }
+ ],
+ "pretrain": {
+  "steps": 40,
+  "batch": 4,
+  "context": 32,
+  "peak_lr": 0.003,
+  "fp16": false,
+  "seed": 0,
+  "eval_every": 20,
+  "save_every": 20,
+  "keep_every": 20
+ },
+ "sft": {
+  "chats": "tests/fixtures/chats_tiny.jsonl",
+  "steps": 30,
+  "batch": 4,
+  "lr": 0.001,
+  "warmup": 0.1,
+  "seed": 0,
+  "eval_every": 10,
+  "log_every": 10,
+  "max_new": 20
+ }
+}

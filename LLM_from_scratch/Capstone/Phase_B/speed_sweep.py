@@ -15,6 +15,7 @@ from dataclasses import replace
 
 import torch
 
+from kda_kernels import IMPLS, set_kda_impl
 from model import HYBRID, VANILLA, ModelConfig, ModelConstructor
 from train import TrainConfig, make_optimizers, train_step
 
@@ -94,17 +95,19 @@ def main() -> None:
     parser.add_argument("--warmup", type=int, default=3)
     parser.add_argument("--opt-steps", type=int, default=3, help="extra steps that time the optimizers alone")
     parser.add_argument("--max-minutes", type=float, default=7.0, help="stop starting new combinations after this long")
+    parser.add_argument("--kda-impl", choices=IMPLS, default="plain", help="how the KDA kernel runs (hybrid only)")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--quick", action="store_true", help="tiny model, small batches, few steps: to try the script on a CPU")
     args = parser.parse_args()
 
     device = torch.device(args.device)
+    set_kda_impl(args.kda_impl)
     if args.quick:
         args.batches, args.chunks, args.context, args.steps, args.warmup, args.opt_steps = "2,4", "8,16", 32, 3, 1, 2
     batches = [int(x) for x in args.batches.split(",")]
     chunks = [int(x) for x in args.chunks.split(",")]
     gpu = torch.cuda.get_device_name(device) if device.type == "cuda" else str(device)
-    print(f"{gpu} | torch {torch.__version__} | context {args.context} | {args.steps} timed steps", flush=True)
+    print(f"{gpu} | torch {torch.__version__} | context {args.context} | {args.steps} timed steps | kda {args.kda_impl}", flush=True)
 
     plan = []  # (model name, chunk, batch)
     for name in args.models.split(","):

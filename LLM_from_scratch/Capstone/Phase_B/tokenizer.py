@@ -17,6 +17,7 @@ END_OF_DOC = "<|endofdoc|>"  # id 0, reserved: never part of a merge
 UNKNOWN = "<|unknown|>"  # id 1, for characters outside the vocabulary
 END_OF_DOC_ID = 0
 FIRST_CHAR_ID = 2
+CHAT_TOKENS = ["<|pad|>", "<|end_of_turn|>", "<|mitr|>", "<|turing|>"]  # optional, added after the vocabulary by add_chat_tokens.py
 
 
 def merge(ids: list[int], pair: tuple[int, int], new_id: int) -> list[int]:
@@ -179,6 +180,7 @@ class MyTokenizer:
     def __init__(self):
         self.vocab: list[str] = []  # id -> the text that id stands for
         self.char_to_id: dict[str, int] = {}  # starting characters only
+        self.special: list[str] = []  # optional special tokens, the last len(special) entries of vocab; text never gives these ids
         self.word_merges: dict[tuple[int, int], int] = {}  # stage 1: pair -> new_id
         self.super_merges: dict[tuple[int, int], int] = {}  # stage 2: pair -> new_id
         self._word_cache: dict[str, list[int]] = {}  # word -> its ids after stage 1
@@ -275,13 +277,29 @@ class MyTokenizer:
         ids = apply_merges(ids, self.super_merges)
         return ids + [END_OF_DOC_ID] if end_of_doc else ids
 
+    def add_special(self, names: list[str]) -> None:
+        """Append special tokens after the vocabulary: every old id stays the same."""
+        for name in names:
+            if name in self.vocab:
+                raise ValueError(f"{name} is already in the vocabulary")
+            self.vocab.append(name)
+            self.special.append(name)
+
+    def special_id(self, name: str) -> int:
+        """Id of a special token, e.g. special_id("<|pad|>")."""
+        if name not in self.special:
+            raise ValueError(f"{name} is not a special token of this tokenizer")
+        return self.vocab.index(name)
+
     def save(self, path: str) -> None:
         """Write the trained tokenizer to a JSON file."""
         data = {
-            "vocab": self.vocab,
+            "vocab": self.vocab[: len(self.vocab) - len(self.special)],  # the special tokens are stored apart
             "word_merges": [[*pair, new_id] for pair, new_id in self.word_merges.items()],
             "super_merges": [[*pair, new_id] for pair, new_id in self.super_merges.items()],
         }
+        if self.special:
+            data["special"] = self.special
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f)
 
@@ -297,4 +315,5 @@ class MyTokenizer:
         merged = len(tok.word_merges) + len(tok.super_merges)
         chars = tok.vocab[: len(tok.vocab) - merged]  # merged tokens come after these
         tok.char_to_id = {c: i for i, c in enumerate(chars) if i >= FIRST_CHAR_ID}
+        tok.add_special(data.get("special", []))  # after char_to_id: they are not starting characters
         return tok

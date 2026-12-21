@@ -25,12 +25,13 @@ def decode(tokenizer, ids) -> str:
 
 @torch.no_grad()
 def generate(model, ids, max_new_tokens, temperature=1.0, top_k=None, end_id=END_OF_DOC_ID, generator=None) -> list[int]:
-    """Continue the prompt ids; return only the new ids (the end id is not included)."""
+    """Continue the prompt ids; return only the new ids (the end id is not included). end_id may be a tuple of ids."""
     was_training = model.training
     model.eval()
     device = next(model.parameters()).device
     seq = list(ids)
     new = []
+    ends = end_id if isinstance(end_id, (tuple, list, set)) else (end_id,)  # one id, or several that all stop it
     for _ in range(max_new_tokens):
         # No KV cache: every step recomputes the whole window.
         window = seq[-model.config.context_length :]
@@ -44,7 +45,7 @@ def generate(model, ids, max_new_tokens, temperature=1.0, top_k=None, end_id=END
                 logits = logits.masked_fill(logits < kth, float("-inf"))
             probs = torch.softmax(logits, dim=-1)
             next_id = int(torch.multinomial(probs.cpu(), 1, generator=generator))  # the generator lives on the CPU
-        if next_id == end_id:
+        if next_id in ends:
             break
         seq.append(next_id)
         new.append(next_id)
@@ -69,15 +70,16 @@ def main():
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--samples", type=int, default=1)
     p.add_argument("--device", default=None)
+    p.add_argument("--tokenizer", default="tokenizer.json")
     args = p.parse_args()
 
     device = args.device or ("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
-    tokenizer = MyTokenizer.load(str(HERE / "tokenizer.json"))
+    tokenizer = MyTokenizer.load(str(HERE / args.tokenizer))
     saved, model = load_checkpoint(args.checkpoint, device)
     want = (saved.get("data") or {}).get("tokenizer")
     have = hashlib.sha256(json.dumps(tokenizer.vocab).encode()).hexdigest()[:8]
     if want is not None and want != have:
-        raise SystemExit(f"checkpoint was trained with tokenizer {want}, but tokenizer.json is {have}")
+        raise SystemExit(f"checkpoint was trained with tokenizer {want}, but {args.tokenizer} is {have}")
 
     prompt_ids = tokenizer.tokenize(args.prompt, end_of_doc=False) or [END_OF_DOC_ID]  # empty prompt: start as a new document
     generator = torch.Generator(device="cpu").manual_seed(args.seed)

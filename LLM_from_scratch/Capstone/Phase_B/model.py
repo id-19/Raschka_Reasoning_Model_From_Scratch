@@ -14,7 +14,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from kda_kernels import chunk_kda
+from kda_kernels import chunk_kda, get_kda_impl
+from kda_kernels.kda_impls import run_kda_impl, split_dtype
 
 
 @dataclass
@@ -153,6 +154,7 @@ class KDA(nn.Module):
         v = self.conv_silu(self.v_conv, self.W_v(x))
         # The kernel does plain matmuls, which autocast would cast down to fp16: keep it in fp32.
         ft = torch.promote_types(x.dtype, torch.float32)  # fp32, or fp64 when the input is
+        impl, lowp = get_kda_impl(), split_dtype(x.device.type)  # read before autocast is switched off
         with torch.autocast(device_type=x.device.type, enabled=False):
             q, k, v = (t.to(ft).view(B, T, H, Dh).transpose(1, 2) for t in (q, k, v))
             q, k = F.normalize(q, dim=-1), F.normalize(k, dim=-1)
@@ -160,8 +162,10 @@ class KDA(nn.Module):
             beta = torch.sigmoid(self.W_b(xf)).transpose(1, 2)  # (B, H, T)
             g = F.logsigmoid(self.W_a_low(self.W_a_high(xf)) + self.a_bias)
             g = g.view(B, T, H, Dh).transpose(1, 2)  # log decay, (B, H, T, Dh)
-            # On CUDA, flash-linear-attention's chunk_kda would be called here instead.
-            o, _ = chunk_kda(q, k, v, g, beta, scale=1.0, chunk_size=self.chunk)
+            if impl == "plain":
+                o, _ = chunk_kda(q, k, v, g, beta, scale=1.0, chunk_size=self.chunk)
+            else:  # "split" or the flash-linear-attention kernel on CUDA; speed and rounding only, see kda_impls.py
+                o = run_kda_impl(impl, q, k, v, g, beta, 1.0, self.chunk, lowp)
             o = self.o_norm(o)
         o = o.transpose(1, 2).reshape(B, T, self.qkv_dim)
         return self.W_o(o * self.gate(x))

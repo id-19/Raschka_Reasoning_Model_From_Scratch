@@ -20,8 +20,9 @@ import torch
 import torch.nn.functional as F
 
 from data_loader import DataLoader, prefetch
+from kda_kernels import IMPLS, set_kda_impl
 from model import HYBRID, VANILLA, ModelConstructor
-from text_loader import TextLoader
+from text_loader import BUILDERS, TextLoader
 from tokenizer import MyTokenizer
 
 HERE = Path(__file__).resolve().parent
@@ -227,8 +228,12 @@ def show(x: float | None, spec: str) -> str:
     return "-" if x is None else format(x, spec)
 
 
-def train(model: ModelConstructor, train_loader: DataLoader, val_batches: list[tuple[torch.Tensor, torch.Tensor]], config: TrainConfig, out_dir: str | Path, data_settings: dict, resume: bool = False) -> int:
-    """Train until config.total_steps batches are consumed, skipped ones included. Returns the step reached."""
+def train(model: ModelConstructor, train_loader: DataLoader, val_batches: list[tuple[torch.Tensor, torch.Tensor]], config: TrainConfig, out_dir: str | Path, data_settings: dict, resume: bool = False, keep_every: int | None = None, keep_steps: set[int] | None = None) -> int:
+    """Train until config.total_steps batches are consumed, skipped ones included. Returns the step reached.
+
+    keep_every: also keep a copy of the checkpoint as step_000200.pt, step_000400.pt, ... next to latest.pt.
+    keep_steps: also keep a copy at each of these step numbers (for checkpoints on a log scale).
+    """
     device = next(model.parameters()).device
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -273,8 +278,8 @@ def train(model: ModelConstructor, train_loader: DataLoader, val_batches: list[t
         window.clear()
         window.update(new_window())
 
-    def save() -> None:
-        save_checkpoint(latest, model, optimizers, scaler, step, config, data_settings, window)
+    def save(path: Path = latest) -> None:
+        save_checkpoint(path, model, optimizers, scaler, step, config, data_settings, window)
 
     stop, in_step = [], False
 
@@ -320,6 +325,8 @@ def train(model: ModelConstructor, train_loader: DataLoader, val_batches: list[t
                 report(step, lr, val, parts)
             if step % config.save_every == 0:
                 save()
+            if (keep_every and step % keep_every == 0) or (keep_steps and step in keep_steps):
+                save(out_dir / f"step_{step:06d}.pt")
         save()
         if stop:
             print(f"interrupted at step {step}: checkpoint saved, run again with --resume", flush=True)
@@ -336,8 +343,31 @@ def train(model: ModelConstructor, train_loader: DataLoader, val_batches: list[t
     return step
 
 
-def build_data(data: str, tokenizer: MyTokenizer, batch: int, context: int, seed: int, local_data: str | None = None) -> tuple[DataLoader, list[tuple[torch.Tensor, torch.Tensor]], dict]:
-    """Returns (train loader, validation batches, data settings)."""
+def split_sources(sources: list[tuple[str, float]]) -> tuple[list, list[str], list[float]]:
+    """A list of (source, weight) into (dataset names, file paths, weights), in the order TextLoader keeps them.
+
+    A source with a file extension we can read ("data/*.parquet") is a file glob; anything else is a
+    Hugging Face dataset name, with an optional config after a colon ("HuggingFaceFW/fineweb-edu:sample-10BT").
+    """
+    names, paths, name_weights, path_weights = [], [], [], []
+    for source, weight in sources:
+        if Path(source).suffix.lower() in BUILDERS:
+            paths.append(source)
+            path_weights.append(weight)
+        else:
+            names.append(tuple(source.split(":", 1)) if ":" in source else source)
+            name_weights.append(weight)
+    return names, paths, name_weights + path_weights
+
+
+def build_data(data: str | list[tuple[str, float]], tokenizer: MyTokenizer, batch: int, context: int, seed: int, local_data: str | None = None, cache_dir: str | Path | None = None, skip=None, data_seed: int | None = None) -> tuple[DataLoader, list[tuple[torch.Tensor, torch.Tensor]], dict]:
+    """Returns (train loader, validation batches, data settings).
+
+    data is "tinystories", "fineweb" or "both", or a list of (source, weight) to mix; the weights set each
+    source's share of the text. cache_dir is where the validation batches are kept (default: runs/).
+    skip: optional function text -> bool; training documents it returns True for are left out (validation is not affected).
+    data_seed: optional, the seed of the training data order; default: seed. seed alone is then both, as before.
+    """
     local = next((Path.home() / ".cache/huggingface/hub").glob(FINEWEB), None)
     remote_fineweb = ("HuggingFaceFW/fineweb-edu", "sample-10BT")
     names = ["roneneldan/TinyStories"] if data != "fineweb" and not local_data else []
@@ -348,6 +378,9 @@ def build_data(data: str, tokenizer: MyTokenizer, batch: int, context: int, seed
         if not list(Path(local_data).glob("train-*.parquet")):
             raise SystemExit(f"no train-*.parquet files in {local_data}")
         paths.append(str(Path(local_data) / "train-*.parquet"))
+    weights = None
+    if not isinstance(data, str):  # a mix replaces the choices above
+        names, paths, weights = split_sources(data)
     text_loader = TextLoader(names, paths)
     per_piece = 20 if data == "fineweb" and local is not None else 200
     # A retrained tokenizer gives the same text other ids, so old batches and checkpoints must not be reused.
@@ -355,20 +388,28 @@ def build_data(data: str, tokenizer: MyTokenizer, batch: int, context: int, seed
     settings = dict(data=data, tokenizer=tokenizer_hash, batch=batch, context=context, per_piece=per_piece, seed=seed, val_every=VAL_EVERY,
                     shuffle_blocks=1000, max_chars=MAX_CHARS, fineweb_local=data != "tinystories" and local is not None,
                     tinystories_local=bool(local_data) and data != "fineweb")
+    if data_seed is not None:
+        settings["data_seed"] = data_seed  # saved, so a resume with another data order is refused
+    if skip is not None:
+        settings["skip"] = getattr(skip, "__name__", "skip")  # saved, so a resume with another rule is refused
+    label = data
+    if weights is not None:  # sources and weights are part of the saved settings, so a resume with other ones is refused
+        label = "mix" + hashlib.sha256(json.dumps(data).encode()).hexdigest()[:8]
+        settings.update(data="mix", sources=[[source, weight] for source, weight in data], fineweb_local=False, tinystories_local=False)
     train_loader = DataLoader(text_loader, tokenizer, batch, context, MAX_CHARS, split="train", val_every=VAL_EVERY,
-                              shuffle_blocks=1000, per_piece=per_piece, seed=seed)
-    cache = HERE / "runs" / f"val_{data}_{VAL_ROWS}x{context}_{tokenizer_hash}.pt"  # the same for every model, batch size and resume
+                              shuffle_blocks=1000, per_piece=per_piece, weights=weights, seed=seed if data_seed is None else data_seed, skip=skip)
+    cache = Path(cache_dir or HERE / "runs") / f"val_{label}_{VAL_ROWS}x{context}_{tokenizer_hash}.pt"  # the same for every model, batch size and resume
     if cache.exists():
         val_batches = torch.load(cache, weights_only=True)
     else:
         val_loader = DataLoader(text_loader, tokenizer, VAL_ROWS, context, MAX_CHARS, split="val", val_every=VAL_EVERY,
-                                shuffle_blocks=1, per_piece=1000, seed=1)  # only 1 document in 100 is val
+                                shuffle_blocks=1, per_piece=1000, weights=weights, seed=1)  # only 1 document in 100 is val
         val_batches = []
         for pair in val_loader.batches():
             val_batches.append(pair)
             if len(val_batches) == VAL_BATCHES:
                 break
-        cache.parent.mkdir(exist_ok=True)
+        cache.parent.mkdir(parents=True, exist_ok=True)
         torch.save(val_batches, cache)
     return train_loader, val_batches, settings
 
@@ -404,9 +445,12 @@ if __name__ == "__main__":
     parser.add_argument("--out", default=None)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--kda-chunk", type=int, default=None, help="KDA chunk size, a power of two; speed and memory only")
+    parser.add_argument("--kda-impl", choices=IMPLS, default="plain", help="how the KDA kernel runs; speed and rounding only, not saved in checkpoints")
     parser.add_argument("--local-data", default=None, help="folder with TinyStories train-*.parquet files, read instead of streaming")
     parser.add_argument("--save-every", type=int, default=TrainConfig.save_every)
     parser.add_argument("--eval-every", type=int, default=TrainConfig.eval_every)
+    parser.add_argument("--keep-every", type=int, default=None, help="also keep step_NNNNNN.pt every this many steps")
+    parser.add_argument("--tokenizer", default="tokenizer.json")
     args = parser.parse_args()
 
     out = Path(args.out) if args.out else HERE / "runs" / f"{args.model}_{args.data}_s{args.seed}"
@@ -415,14 +459,13 @@ if __name__ == "__main__":
     config = TrainConfig(total_steps=args.steps, peak_lr=args.peak_lr, optimizer=args.optimizer,
                          micro_batch=args.micro_batch, fp16=args.fp16, save_every=args.save_every, eval_every=args.eval_every)
     device = torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
-    tokenizer = MyTokenizer.load(HERE / "tokenizer.json")
-    model_config = replace(HYBRID if args.model == "hybrid" else VANILLA, context_length=args.context)
+    tokenizer = MyTokenizer.load(HERE / args.tokenizer)
+    model_config = replace(HYBRID if args.model == "hybrid" else VANILLA, context_length=args.context, vocab_size=len(tokenizer.vocab))
     if args.kda_chunk is not None:
         model_config = replace(model_config, kda_chunk=args.kda_chunk)  # checks that it is a power of two
-    if len(tokenizer.vocab) != model_config.vocab_size:
-        raise SystemExit(f"tokenizer has {len(tokenizer.vocab)} tokens, the model {model_config.vocab_size}")
+    set_kda_impl(args.kda_impl)  # "fla" stops here with a clear message if there is no CUDA GPU or no library
     torch.manual_seed(args.seed)
     model = ModelConstructor(model_config).to(device)
     train_loader, val_batches, settings = build_data(args.data, tokenizer, args.batch, args.context, args.seed, args.local_data)
     print(f"{args.model}, {args.data}, {model.num_params():,} parameters, {device}, {config.optimizer}", flush=True)
-    train(model, train_loader, val_batches, config, out, settings, resume=args.resume)
+    train(model, train_loader, val_batches, config, out, settings, resume=args.resume, keep_every=args.keep_every)
